@@ -6,6 +6,7 @@ import java.awt.Insets;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -17,6 +18,7 @@ import delta.common.ui.swing.GuiFactory;
 import delta.common.ui.swing.windows.DefaultDialogController;
 import delta.common.ui.swing.windows.WindowController;
 import delta.games.lotro.dat.data.DataFacade;
+import delta.games.lotro.integration.mqtt.HomeAssistantMqttExport;
 import delta.games.lotro.memory.extraction.MemoryExtractionSession;
 import delta.games.lotro.memory.extraction.extractors.MainExtractor;
 import delta.games.lotro.memory.extraction.session.ImportConfiguration;
@@ -159,14 +161,36 @@ public class ClientImportDialogController extends DefaultDialogController implem
     DataFacade dataFacade=datInterface.getFacade();
     MemoryExtractionSession session=new MemoryExtractionSession(memoryAccess,dataFacade);
     ImportSession importSession=new ImportSession(config);
-    importSession.getStatus().setListener(this);
+    final AtomicReference<String[]> completed=new AtomicReference<String[]>();
+    importSession.getStatus().setListener(new ImportStatusListener()
+    {
+      @Override
+      public void statusUpdate(ImportStatusData data)
+      {
+        if (data.getImportStatus()==ImportStatus.FINISHED)
+        {
+          completed.set(new String[]{data.getCharacterName(),data.getServer()});
+        }
+        else
+        {
+          completed.set(null);
+        }
+        ClientImportDialogController.this.statusUpdate(data);
+      }
+    });
     final MainExtractor extractor=new MainExtractor(session,importSession);
     Runnable r=new Runnable()
     {
       @Override
       public void run()
       {
+        long startedAt=System.currentTimeMillis();
         extractor.doIt();
+        String[] character=completed.get();
+        if (character!=null)
+        {
+          HomeAssistantMqttExport.afterImport(character[0],character[1],startedAt);
+        }
       }
     };
     Thread t=new Thread(r,"Import worker");
