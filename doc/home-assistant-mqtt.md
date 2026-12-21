@@ -6,15 +6,12 @@ without MQTT, and broker failures do not cause the normal import to fail.
 
 ## Build locally
 
-The extension uses the normal Companion Maven project, with Eclipse Paho
-MQTT v3 client 1.2.5 added as a dependency. Build from the repository root:
-
-    mvn -DskipTests package
-
-The upstream parent and Delta artifacts must be resolvable in your Maven
-environment. Packaging the complete Windows distribution follows the
-upstream distribution procedure; the project JAR alone is not a standalone
-installer. No GitHub Actions workflow is required or included.
+Run the complete fork from a local checkout using the instructions in
+[development.md](development.md). The source launcher compiles every
+application Java file against the library versions from the installed
+Companion distribution and runs the compiled main class. No Actions
+workflow is required. The optional normal Maven build retains the upstream
+parent and dependencies, with Eclipse Paho MQTT v3 client 1.2.5 added.
 
 To exercise the standalone converter, compile the two Java files
 `CompanionSnapshot.java` and `CompanionSnapshotSelfTest.java` into a temporary

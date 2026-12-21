@@ -54,3 +54,9 @@ Threads in the LOTRO Forum:
 [Version 2.0](https://www.lotro.com/forums/showthread.php?488951-LOTRO-Companion-version-2-0)
 
 [Version 1.0](https://www.lotro.com/forums/showthread.php?480442-LOTRO-Companion-a-new-tool-for-your-LOTRO-toons)
+
+
+## Development on this fork
+
+This fork adds an optional Home Assistant MQTT export following a successful local-client character import. See [local development from source](doc/development.md) to clone, compile and run the complete application locally without GitHub Actions, and [MQTT setup](doc/home-assistant-mqtt.md) to configure the export.
+
