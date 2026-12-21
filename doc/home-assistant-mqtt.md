@@ -20,9 +20,31 @@ Optionally pass three arguments: a local directory containing your five
 private XML files, a local output directory, and your character name. The
 test writes JSON only to that output directory. Do not commit the files.
 
-## Enable
+## Configure from the application
 
-Create `%USERPROFILE%\.lotrocompanion\mqtt.properties` on Windows
+Open **File → Home Assistant…**, or click **Home Assistant…** in the local-client
+import window. Select an existing imported character (its exact name and world
+are filled in), or enter them manually. Enter a broker URI and username, and
+enable automatic export when ready.
+
+**Test connection** establishes a short-lived MQTT connection using the entered
+fields. It runs on a background worker; no topics are published or changed.
+A successful test verifies broker authentication, not publish permission.
+The separate export status records the last attempt in the running process,
+including how many of the five snapshots were actually published or skipped.
+The import window shows a compact summary and a detailed tooltip.
+
+For an authenticated broker, type a password in the dialog and save it for this
+application session, or supply `LOTRO_MQTT_PASSWORD` in the process environment.
+Passwords are never persisted by the integration. A remembered password is
+scoped to the broker and username; selecting a different connection does not
+reuse it. Forget password clears the session value, not any externally supplied
+environment variable. On restart, re-enter the session password or use the
+environment variable. TLS validates the broker's certificate and host name.
+Unencrypted TCP is intended only for a trusted local network.
+
+The same settings can still be managed manually at
+`%USERPROFILE%\.lotrocompanion\mqtt.properties` on Windows
 (`~/.lotrocompanion/mqtt.properties` elsewhere):
 
     enabled=true
@@ -31,14 +53,7 @@ Create `%USERPROFILE%\.lotrocompanion\mqtt.properties` on Windows
     character=YOUR_CHARACTER
     world=YOUR_EXACT_WORLD_NAME
 
-For an existing trusted local-network broker without TLS, specify
-`tcp://YOUR_LOCAL_BROKER:1883` instead, recognizing that credentials and
-payloads are unencrypted. TLS uses the normal Java certificate validation.
-If the broker requires authentication, provide the password via the
-`LOTRO_MQTT_PASSWORD` environment variable of the process that launches
-Companion. Never put passwords in the repository or command history.
 Omit username for a broker explicitly configured for anonymous access.
-
 With no file or with `enabled=false`, nothing is exported. Only the matching
 character and world are exported. The character is used in the existing
 topic name, so configure only one world/character per topic.
@@ -72,14 +87,24 @@ topic is independently valid, and the next successful import can refresh it.
 
 ## First live acceptance check
 
-1. Configure the broker, character and world. Restart Companion with the
-   environment variable available.
-2. Run the normal local-client import. Check the log for the MQTT result.
+1. Open Home Assistant settings. Configure the broker, character and world,
+   enter the password or use the environment, test the connection and save.
+2. Run the normal local-client import. Check the export status in the dialog or log.
 3. Check all five existing HA sensors for the new snapshot date/checksum.
 4. Verify a newly completed quest or a changed reputation value.
 5. Turn off the broker, confirm that the normal import still completes.
-6. Disable the extension by setting enabled=false.
+6. Disable automatic export in the settings window.
 
-No new HA entities and no automatic listener or periodic game polling are
-included in this first version. Add GUI settings/status and automatic
-refresh only after the manual import-to-MQTT path works.
+No new HA entities, automatic game polling or continuous broker connection
+are included. The test/last-export status is session-local. Periodic refresh
+remains a separate feature, after the manual import-to-MQTT path works.
+
+## Settings tests
+
+Compile and run `MqttSettingsSelfTest` alongside `MqttSettings` and
+`MqttSessionCredentials` using a local JDK. It exercises disabled defaults,
+atomic settings round-trip, input validation, the unchanged topic prefix,
+credential scoping and non-persistence without a broker.
+The Swing panel has been checked in a headless Java layout preview with
+synthetic character data; the real Windows look-and-feel, complete Companion
+build, authentication and publish permissions still require local verification.

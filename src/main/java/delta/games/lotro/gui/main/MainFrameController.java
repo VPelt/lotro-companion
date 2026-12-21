@@ -31,6 +31,7 @@ import delta.common.utils.misc.Preferences;
 import delta.games.lotro.Config;
 import delta.games.lotro.config.LotroCoreConfig;
 import delta.games.lotro.dat.data.DataFacade;
+import delta.games.lotro.integration.mqtt.MqttSettingsDialog;
 import delta.games.lotro.gui.about.AboutDialogController;
 import delta.games.lotro.gui.about.CreditsDialogController;
 import delta.games.lotro.gui.account.AccountsManagementController;
@@ -128,6 +129,13 @@ public class MainFrameController extends DefaultWindowController implements Acti
   {
     JMenuBar menuBar=GuiFactory.buildMenuBar();
     JMenu fileMenu=GuiFactory.buildMenu(Labels.getLabel("main.window.menu.file"));
+    if (LotroCoreConfig.isLive())
+    {
+      JMenuItem homeAssistant=GuiFactory.buildMenuItem("Home Assistant…"); // I18n
+      homeAssistant.addActionListener(e -> MqttSettingsDialog.show(getWindow()));
+      fileMenu.add(homeAssistant);
+      fileMenu.addSeparator();
+    }
     JMenuItem quit=GuiFactory.buildMenuItem(Labels.getLabel("main.window.menuitem.quit"));
     ActionListener alQuit=new ActionListener()
     {

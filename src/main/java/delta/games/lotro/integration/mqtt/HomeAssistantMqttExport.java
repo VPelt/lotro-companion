@@ -4,37 +4,58 @@ import delta.games.lotro.character.CharactersManager;
 import delta.games.lotro.character.CharacterFile;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
-import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
-import java.util.UUID;
 import java.util.logging.Logger;
-import org.eclipse.paho.client.mqttv3.MqttClient;
-import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
-import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 
 /** Optional, one-way export after the regular Companion import completes. */
 public final class HomeAssistantMqttExport {
-  private static final Logger LOG = Logger.getLogger(HomeAssistantMqttExport.class.getName());
+  private static final Logger LOG=Logger.getLogger(HomeAssistantMqttExport.class.getName());
+  private static final DateTimeFormatter TIME=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
+  private static volatile ExportResult lastResult=new ExportResult("Not exported","No export attempted in this session.");
+
+  private static final class ExportResult {
+    final String summary,details;
+    ExportResult(String summary,String details) { this.summary=summary; this.details=details; }
+  }
 
   private HomeAssistantMqttExport() {}
 
+  /** Snapshot of the last attempt; a short-lived connection is not a permanent online status. */
+  public static String getLastResult() { return lastResult.details; }
+  public static String getSummary() { return lastResult.summary; }
+
+  private static void report(String summary,String text) {
+    lastResult=new ExportResult(summary,TIME.format(Instant.now())+" — "+text);
+  }
+
+  static void settingsSaved(boolean enabled) {
+    report(enabled?"Awaiting import":"Disabled",enabled?"Settings saved; waiting for a matching import.":"Export disabled.");
+  }
+
   /** Call after the normal extractor has returned and reported FINISHED. Never fails the game import. */
-  public static synchronized void afterImport(String character, String world, long startedAt) {
+  public static synchronized void afterImport(String character,String world,long startedAt) {
+    int[] published={0};
+    char[] password=new char[0];
     try {
-      Config config = Config.load();
-      if (config == null || !config.character.equalsIgnoreCase(character) || !config.world.equalsIgnoreCase(world)) return;
-      CharacterFile toon = CharactersManager.getInstance().getToonById(world,character);
-      if (toon == null || !config.character.equalsIgnoreCase(toon.getName()) ||
+      MqttSettings config=MqttSettings.load();
+      if(!config.enabled) { report("Disabled","Export disabled."); return; }
+      config.validateExport();
+      if(!config.character.equalsIgnoreCase(character)||!config.world.equalsIgnoreCase(world)) {
+        report("Skipped","Skipped: imported character/world does not match.");
+        return;
+      }
+      CharacterFile toon=CharactersManager.getInstance().getToonById(world,character);
+      if(toon==null||!config.character.equalsIgnoreCase(toon.getName())||
           !config.world.equalsIgnoreCase(toon.getServerName())) {
+        report("Skipped","Skipped: imported character not found.");
         LOG.warning("MQTT export skipped: imported character not found");
         return;
       }
@@ -45,27 +66,34 @@ public final class HomeAssistantMqttExport {
         String group=CompanionSnapshot.GROUPS[i];
         Path file=root.resolve(CompanionSnapshot.FILES[i]);
         try {
-          if (!Files.isRegularFile(file) || !file.toRealPath().getParent().equals(root)) continue;
+          if(!Files.isRegularFile(file)||!file.toRealPath().getParent().equals(root)) continue;
           FileTime modified=Files.getLastModifiedTime(file);
-          if (modified.toMillis()<startedAt) continue; // Do not refresh stale/unchecked import groups.
+          if(modified.toMillis()<startedAt) continue;
           byte[] xml=readBounded(file);
           if(!modified.equals(Files.getLastModifiedTime(file))) throw new IllegalStateException("File changed during read");
           String date=modified.toInstant().atZone(ZoneId.systemDefault()).toLocalDate().toString();
-          payloads.put(config.topicRoot+group,CompanionSnapshot.convert(group,xml,config.character,date));
+          payloads.put(config.topicRoot()+group,CompanionSnapshot.convert(group,xml,config.character,date));
         } catch(Exception e) {
-          LOG.warning("MQTT export skipped invalid " + group + " snapshot (" + e.getClass().getSimpleName() + ")");
+          LOG.warning("MQTT export skipped invalid "+group+" snapshot ("+e.getClass().getSimpleName()+")");
         }
       }
       if(payloads.isEmpty()) {
+        report("No changes","No freshly written snapshots; previous MQTT state kept.");
         LOG.info("MQTT export: no freshly written snapshots");
         return;
       }
-      publish(config,payloads);
-      LOG.info("MQTT export: " + payloads.size() + " snapshot(s) published");
+      password=MqttSessionCredentials.resolve(config);
+      report("Publishing…","Publishing "+payloads.size()+" snapshot(s).");
+      MqttTransport.send(config,password,payloads,count->published[0]=count);
+      int skipped=CompanionSnapshot.GROUPS.length-published[0];
+      report(published[0]+"/"+CompanionSnapshot.GROUPS.length+" published","Published "+published[0]+"/"+CompanionSnapshot.GROUPS.length+
+          " snapshot(s)"+(skipped>0?"; "+skipped+" unchanged/skipped.":"."));
+      LOG.info("MQTT export: "+published[0]+" snapshot(s) published");
     } catch(Exception e) {
-      // Never log broker credentials, exception text, or character file contents.
-      LOG.warning("MQTT export failed (" + e.getClass().getSimpleName() + "); normal import is unaffected");
-    }
+      // Do not log broker credentials, exception text or character data.
+      report("Export failed","Export failed"+(published[0]>0?" after "+published[0]+" snapshot(s)":"")+". "+MqttTransport.describe(e));
+      LOG.warning("MQTT export failed ("+e.getClass().getSimpleName()+"); normal import is unaffected");
+    } finally { Arrays.fill(password,'\0'); }
   }
 
   private static byte[] readBounded(Path file) throws Exception {
@@ -77,70 +105,6 @@ public final class HomeAssistantMqttExport {
         out.write(buffer,0,len);
       }
       return out.toByteArray();
-    }
-  }
-
-  private static void publish(Config config, Map<String,byte[]> payloads) throws Exception {
-    MqttConnectOptions options=new MqttConnectOptions();
-    options.setCleanSession(true);
-    options.setConnectionTimeout(5);
-    options.setKeepAliveInterval(20);
-    options.setMqttVersion(MqttConnectOptions.MQTT_VERSION_3_1_1);
-    char[] password=null;
-    if(config.username!=null) {
-      String secret=System.getenv("LOTRO_MQTT_PASSWORD");
-      if(secret==null || secret.isEmpty()) throw new IllegalStateException("MQTT password environment variable missing");
-      password=secret.toCharArray();
-      options.setUserName(config.username);
-      options.setPassword(password);
-    }
-    MqttClient client=new MqttClient(config.broker,"lotro-"+UUID.randomUUID().toString().substring(0,12),new MemoryPersistence());
-    try {
-      client.setTimeToWait(10000);
-      client.connect(options);
-      for(Map.Entry<String,byte[]> entry:payloads.entrySet()) {
-        client.publish(entry.getKey(),entry.getValue(),1,true);
-      }
-    } finally {
-      try {
-        if(client.isConnected()) client.disconnect();
-      } finally {
-        try { client.close(); }
-        finally { if(password!=null) Arrays.fill(password,'\0'); }
-      }
-    }
-  }
-
-  private static final class Config {
-    final String character, world, broker, username, topicRoot;
-
-    private Config(Properties p) throws Exception {
-      character=required(p,"character");
-      world=required(p,"world");
-      broker=required(p,"broker");
-      username=p.getProperty("username");
-      URI uri=new URI(broker);
-      if(!("ssl".equals(uri.getScheme()) || "tcp".equals(uri.getScheme())) ||
-          uri.getHost()==null || uri.getPort()<1 || uri.getPort()>65535 || uri.getUserInfo()!=null ||
-          uri.getQuery()!=null || uri.getFragment()!=null || (uri.getPath()!=null && !uri.getPath().isEmpty()))
-        throw new IllegalArgumentException("Invalid broker URI");
-      if(!character.matches("[A-Za-z0-9]+")) throw new IllegalArgumentException("Invalid topic character");
-      topicRoot="lotro/character_"+character.toLowerCase(Locale.ROOT)+"/companion/";
-    }
-
-    static Config load() throws Exception {
-      Path file=Paths.get(System.getProperty("user.home"),".lotrocompanion","mqtt.properties");
-      if(!Files.isRegularFile(file)) return null;
-      Properties p=new Properties();
-      try(InputStream input=Files.newInputStream(file)) { p.load(input); }
-      if(!"true".equalsIgnoreCase(p.getProperty("enabled"))) return null;
-      return new Config(p);
-    }
-
-    private static String required(Properties p,String key) {
-      String value=p.getProperty(key,"").trim();
-      if(value.isEmpty()) throw new IllegalArgumentException("Missing " + key);
-      return value;
     }
   }
 }

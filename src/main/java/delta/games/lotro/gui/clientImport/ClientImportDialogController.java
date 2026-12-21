@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 
@@ -19,6 +20,7 @@ import delta.common.ui.swing.windows.DefaultDialogController;
 import delta.common.ui.swing.windows.WindowController;
 import delta.games.lotro.dat.data.DataFacade;
 import delta.games.lotro.integration.mqtt.HomeAssistantMqttExport;
+import delta.games.lotro.integration.mqtt.MqttSettingsDialog;
 import delta.games.lotro.memory.extraction.MemoryExtractionSession;
 import delta.games.lotro.memory.extraction.extractors.MainExtractor;
 import delta.games.lotro.memory.extraction.session.ImportConfiguration;
@@ -44,6 +46,7 @@ public class ClientImportDialogController extends DefaultDialogController implem
   // UI
   // - start button
   private JButton _startButton;
+  private JLabel _mqttStatus;
   // - controllers
   private ImportCharacterSelectionController _selectionCtrl;
   private ImportConfigurationPanelController _configCtrl;
@@ -145,7 +148,29 @@ public class ClientImportDialogController extends DefaultDialogController implem
     c.fill=GridBagConstraints.HORIZONTAL;
     JPanel selectionPanel=_selectionCtrl.getPanel();
     panel.add(selectionPanel,c);
+    JButton homeAssistant=GuiFactory.buildButton("Home Assistant…"); // I18n
+    homeAssistant.addActionListener(e -> {
+      MqttSettingsDialog.show(SwingUtilities.getWindowAncestor(panel));
+      refreshMqttStatus();
+    });
+    c=new GridBagConstraints(0,1,1,1,0.0,0.0,GridBagConstraints.WEST,GridBagConstraints.NONE,new Insets(5,5,5,5),0,0);
+    panel.add(homeAssistant,c);
+    _mqttStatus=new JLabel();
+    refreshMqttStatus();
+    c.gridx=1;
+    c.weightx=1;
+    c.fill=GridBagConstraints.HORIZONTAL;
+    panel.add(_mqttStatus,c);
     return panel;
+  }
+
+  private void refreshMqttStatus()
+  {
+    if (_mqttStatus!=null)
+    {
+      _mqttStatus.setText(HomeAssistantMqttExport.getSummary());
+      _mqttStatus.setToolTipText(HomeAssistantMqttExport.getLastResult());
+    }
   }
 
   private void doStart()
@@ -190,6 +215,7 @@ public class ClientImportDialogController extends DefaultDialogController implem
         if (character!=null)
         {
           HomeAssistantMqttExport.afterImport(character[0],character[1],startedAt);
+          SwingUtilities.invokeLater(() -> refreshMqttStatus());
         }
       }
     };
@@ -255,6 +281,7 @@ public class ClientImportDialogController extends DefaultDialogController implem
   public synchronized void dispose()
   {
     _startButton=null;
+    _mqttStatus=null;
     if (_displayCtrl!=null)
     {
       _displayCtrl.dispose();
