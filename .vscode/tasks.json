@@ -2,6 +2,26 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Companion: Install required VS Code extensions",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-Command",
+        "$ErrorActionPreference = 'Stop'; $required = (Get-Content -Raw '.vscode/extensions.json' | ConvertFrom-Json).recommendations; $installed = @(& code --list-extensions); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; foreach ($id in $required) { if ($installed -notcontains $id) { & code --install-extension $id; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Output \"Already installed: $id\" } }; $installed = @(& code --list-extensions); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $missing = @($required | Where-Object { $installed -notcontains $_ }); if ($missing.Count -gt 0) { throw ('Missing extensions: ' + ($missing -join ', ')) }; Write-Output 'Required workspace extensions installed. Reload the VS Code window if needed.'"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [],
+      "detail": "Install missing extensions from .vscode/extensions.json into the VS Code CLI profile; run explicitly once."
+    },
+    {
       "label": "Companion: Build",
       "type": "process",
       "command": "java",

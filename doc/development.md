@@ -55,7 +55,7 @@ The export is disabled by default; starting from source does not send anything.
 
 ## Visual Studio Code (Windows)
 
-Open the checkout folder (the folder containing `pom.xml` and `tools/RunFromSource.java`) in VS Code. Use the recommended Java extensions when prompted. The tasks use the full JDK's `java` from PATH, not Maven.
+Open the checkout folder (the folder containing `pom.xml` and `tools/RunFromSource.java`) in VS Code. Install the required Java extensions (`redhat.java` and `vscjava.vscode-java-debug`) when prompted. They are declared in `.vscode/extensions.json`; VS Code treats those as workspace recommendations rather than enforcing installation. On Windows, use **Terminal → Run Task → Companion: Install required VS Code extensions** to install missing entries from that file into the CLI's current profile and verify the installation. Reload the window afterward. This setup task runs only when explicitly selected; it does not install extensions on folder open. If using a different VS Code profile, install the recommendations from that profile's Extensions view. The tasks use the full JDK's `java` from PATH, not Maven.
 
 - **Ctrl+Shift+B**: run the default *Companion: Build* task (compile only).
 - **Terminal → Run Task → Companion: Build and run**: compile and launch the actual source version.
