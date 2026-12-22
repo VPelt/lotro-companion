@@ -1,7 +1,5 @@
 package delta.games.lotro.integration.mqtt;
 
-import delta.games.lotro.character.CharacterFile;
-import delta.games.lotro.character.CharactersManager;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dialog;
@@ -15,7 +13,6 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import javax.swing.*;
@@ -27,21 +24,23 @@ import javax.swing.event.DocumentListener;
 public final class MqttSettingsDialog {
   private MqttSettingsDialog() {}
 
-  public static void show(Window owner) {
+  public static void show(Window owner) { show(owner,false); }
+
+  static void show(Window owner,boolean enableOnOpen) {
     if(!SwingUtilities.isEventDispatchThread()) {
-      SwingUtilities.invokeLater(()->show(owner));
+      SwingUtilities.invokeLater(()->show(owner,enableOnOpen));
       return;
     }
     MqttSettings initial;
     String initialError="";
     try { initial=MqttSettings.load(); }
     catch(Exception ex) {
-      initial=new MqttSettings(false,"","","","");
+      initial=MqttSettings.defaults();
       initialError="Could not read the previous MQTT settings. Review before saving.";
     }
-    JDialog dialog=new JDialog(owner,"Home Assistant · MQTT",Dialog.ModalityType.APPLICATION_MODAL);
+    JDialog dialog=new JDialog(owner,"Home Assistant · MQTT synchronization",Dialog.ModalityType.APPLICATION_MODAL);
     dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-    SettingsPanel panel=new SettingsPanel(dialog,initial,initialError);
+    SettingsPanel panel=new SettingsPanel(dialog,enableOnOpen?initial.withEnabled(true):initial,initialError);
     dialog.setContentPane(panel);
     dialog.getRootPane().setDefaultButton(panel.save);
     dialog.addWindowListener(new WindowAdapter() {
@@ -62,16 +61,14 @@ public final class MqttSettingsDialog {
   private static final class SettingsPanel extends JPanel {
     private static final long serialVersionUID=1L;
     private final JDialog dialog;
-    private final JCheckBox enabled=new JCheckBox("Automatically export after a successful import");
+    private final JCheckBox enabled=new JCheckBox("Enable periodic import and MQTT forwarding");
     private final JCheckBox extended=new JCheckBox("Include extra character data");
     private final JTextArea scopeHint=hintArea();
     private final JTextField broker=new JTextField(28);
     private final JTextField username=new JTextField(24);
     private final JPasswordField password=new JPasswordField(24);
-    private final JComboBox<CharacterChoice> choices=new JComboBox<>();
-    private final JTextField character=new JTextField(24);
-    private final JTextField world=new JTextField(24);
-    private final JTextField topic=new JTextField(30);
+    private final JComboBox<Integer> interval=new JComboBox<>();
+    private final JTextArea characterHint=hintArea();
     private final JTextArea securityHint=hintArea();
     private final JTextArea credentialHint=hintArea();
     private final JTextArea testStatus=statusArea("Not tested");
@@ -87,7 +84,7 @@ public final class MqttSettingsDialog {
       super(new BorderLayout(0,12));
       this.dialog=dialog;
       setBorder(new EmptyBorder(16,18,14,18));
-      JLabel heading=new JLabel("Home Assistant");
+      JLabel heading=new JLabel("MQTT synchronization");
       heading.setFont(heading.getFont().deriveFont(Font.BOLD,heading.getFont().getSize2D()+5f));
       JPanel top=new JPanel(new BorderLayout(0,6));
       top.add(heading,BorderLayout.NORTH);
@@ -100,9 +97,9 @@ public final class MqttSettingsDialog {
       scopeHint.setText("Wallet, skills, titles, emotes, travel destinations and birds. Only newly imported files.");
       broker.setText(settings.broker);
       username.setText(settings.username);
-      character.setText(settings.character);
-      world.setText(settings.world);
-      topic.setEditable(false);
+      for(int minutes:MqttSettings.INTERVALS) interval.addItem(minutes);
+      interval.setSelectedItem(settings.intervalMinutes);
+      characterHint.setText("Automatically detects the character in the running LOTRO client. If several clients are open, waits instead of guessing.");
 
       JPanel content=new JPanel();
       content.setLayout(new BoxLayout(content,BoxLayout.Y_AXIS));
@@ -115,37 +112,11 @@ public final class MqttSettingsDialog {
       content.add(connection);
       content.add(Box.createVerticalStrut(10));
 
-      JPanel target=section("Character to export");
-      choices.addItem(new CharacterChoice("",""));
-      try {
-        List<CharacterChoice> known=new ArrayList<>();
-        for(CharacterFile toon:CharactersManager.getInstance().getAllToons()) {
-          if(toon.getName()!=null&&toon.getServerName()!=null)
-            known.add(new CharacterChoice(toon.getName(),toon.getServerName()));
-        }
-        known.sort(Comparator.comparing(CharacterChoice::toString,String.CASE_INSENSITIVE_ORDER));
-        for(CharacterChoice choice:known) choices.addItem(choice);
-      } catch(RuntimeException ex) { /* Free text remains available. */ }
-      for(int i=1;i<choices.getItemCount();i++) {
-        CharacterChoice choice=choices.getItemAt(i);
-        if(choice.character.equalsIgnoreCase(settings.character)&&choice.world.equalsIgnoreCase(settings.world)) {
-          choices.setSelectedIndex(i);
-          break;
-        }
-      }
-      choices.addActionListener(e->{
-        CharacterChoice choice=(CharacterChoice)choices.getSelectedItem();
-        if(choice!=null&&!choice.character.isEmpty()) {
-          character.setText(choice.character);
-          world.setText(choice.world);
-        }
-      });
-      row(target,0,"Imported character",choices);
-      row(target,1,"Character",character);
-      row(target,2,"World",world);
-      row(target,3,"MQTT topic prefix",topic);
-      row(target,4,"Export scope",extended);
-      row(target,5,"",scopeHint);
+      JPanel target=section("Periodic import");
+      row(target,0,"Interval (minutes)",interval);
+      row(target,1,"Character",characterHint);
+      row(target,2,"Export scope",extended);
+      row(target,3,"",scopeHint);
       content.add(target);
       content.add(Box.createVerticalStrut(10));
       JPanel status=section("Status");
@@ -166,17 +137,18 @@ public final class MqttSettingsDialog {
       actions.add(cancel);
       actions.add(save);
       add(actions,BorderLayout.SOUTH);
-      inputs.addAll(Arrays.asList(enabled,extended,broker,username,password,choices,character,world,forget));
+      inputs.addAll(Arrays.asList(enabled,extended,broker,username,password,interval,forget));
 
       DocumentListener changed=new DocumentListener() {
         public void insertUpdate(DocumentEvent e) { updateInputs(); }
         public void removeUpdate(DocumentEvent e) { updateInputs(); }
         public void changedUpdate(DocumentEvent e) { updateInputs(); }
       };
-      for(JTextField field:Arrays.asList(broker,username,password,character,world))
+      for(JTextField field:Arrays.asList(broker,username,password))
         field.getDocument().addDocumentListener(changed);
       enabled.addActionListener(e->updateInputs());
       extended.addActionListener(e->updateInputs());
+      interval.addActionListener(e->updateInputs());
       forget.setToolTipText("Clear entered and remembered session password; environment variable is unchanged.");
       forget.addActionListener(e->{
         MqttSessionCredentials.forget();
@@ -212,12 +184,11 @@ public final class MqttSettingsDialog {
     }
 
     private MqttSettings current() {
-      return new MqttSettings(enabled.isSelected(),broker.getText(),username.getText(),character.getText(),world.getText(),extended.isSelected());
+      return new MqttSettings(enabled.isSelected(),broker.getText(),username.getText(),extended.isSelected(),(Integer)interval.getSelectedItem());
     }
 
     private void updateInputs() {
       MqttSettings settings=current();
-      topic.setText(settings.topicRoot());
       if(settings.broker.startsWith("tcp://"))
         securityHint.setText("Unencrypted TCP: use only on a trusted local network.");
       else if(settings.broker.startsWith("ssl://"))
@@ -241,11 +212,11 @@ public final class MqttSettingsDialog {
       char[] entered=password.getPassword();
       try {
         if(entered.length>0&&settings.username.isEmpty()) throw new IllegalArgumentException("Enter a username or clear the password.");
-        if(settings.enabled) settings.validateExport();
+        if(settings.enabled) settings.validateSync();
         else if(!settings.broker.isEmpty()) settings.validateConnection();
         settings.save();
         MqttSessionCredentials.remember(settings,entered);
-        HomeAssistantMqttExport.settingsSaved(settings.enabled);
+        PeriodicSyncService.getInstance().settingsSaved(settings);
         password.setText("");
         dialog.dispose();
       } catch(IllegalArgumentException ex) {
@@ -343,9 +314,4 @@ public final class MqttSettingsDialog {
     }
   }
 
-  private static final class CharacterChoice {
-    final String character,world;
-    CharacterChoice(String character,String world) { this.character=character; this.world=world; }
-    @Override public String toString() { return character.isEmpty()?"Choose existing character…":character+" — "+world; }
-  }
 }

@@ -32,6 +32,7 @@ import delta.games.lotro.Config;
 import delta.games.lotro.config.LotroCoreConfig;
 import delta.games.lotro.dat.data.DataFacade;
 import delta.games.lotro.integration.mqtt.MqttSettingsDialog;
+import delta.games.lotro.integration.mqtt.MqttSyncPanel;
 import delta.games.lotro.gui.about.AboutDialogController;
 import delta.games.lotro.gui.about.CreditsDialogController;
 import delta.games.lotro.gui.account.AccountsManagementController;
@@ -81,6 +82,7 @@ public class MainFrameController extends DefaultWindowController implements Acti
   private static final String SETTINGS_COMMAND="settingsCommand";
   private static final String ABOUT_COMMAND="aboutCommand";
 
+  private MqttSyncPanel _mqttSyncPanel;
   private ToolbarController _toolbarTracking;
   private LoreActionsController _loreCtrl;
   private ToolbarController _toolbarMaps;
@@ -261,8 +263,15 @@ public class MainFrameController extends DefaultWindowController implements Acti
     JPanel ret=GuiFactory.buildPanel(new BorderLayout());
     // Toolbars
     JPanel toolbarsPanel=buildToolbarsPanel();
-    ret.add(toolbarsPanel,BorderLayout.NORTH);
+    JPanel top=GuiFactory.buildPanel(new BorderLayout());
+    top.add(toolbarsPanel,BorderLayout.NORTH);
     boolean isLive=LotroCoreConfig.isLive();
+    if (isLive)
+    {
+      _mqttSyncPanel=new MqttSyncPanel();
+      top.add(_mqttSyncPanel,BorderLayout.SOUTH);
+    }
+    ret.add(top,BorderLayout.NORTH);
     if (isLive)
     {
       JTabbedPane tabbedPane=GuiFactory.buildTabbedPane();
@@ -688,6 +697,11 @@ public class MainFrameController extends DefaultWindowController implements Acti
   public void dispose()
   {
     saveBoundsPreferences();
+    if (_mqttSyncPanel!=null)
+    {
+      _mqttSyncPanel.dispose();
+      _mqttSyncPanel=null;
+    }
     super.dispose();
     if (_toolbarTracking!=null)
     {
@@ -736,3 +750,4 @@ public class MainFrameController extends DefaultWindowController implements Acti
     }
   }
 }
+

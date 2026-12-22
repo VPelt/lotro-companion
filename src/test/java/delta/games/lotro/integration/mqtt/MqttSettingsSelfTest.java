@@ -11,34 +11,32 @@ public final class MqttSettingsSelfTest {
     Path dir=Files.createTempDirectory("companion-mqtt-settings-test");
     Path path=dir.resolve("mqtt.properties");
     try {
-      check(!MqttSettings.load(path).enabled,"missing file must disable export");
+      check(!MqttSettings.load(path).enabled,"missing file must disable sync");
       check(!MqttSettings.load(path).extended,"extra data requires opt-in");
-      Files.write(path,"enabled=true\nbroker=tcp://host:1883\ncharacter=Example\nworld=World\n".getBytes(StandardCharsets.ISO_8859_1));
-      check(!MqttSettings.load(path).extended,"old configurations keep base scope");
-      new MqttSettings(true,"tcp://host:1883","","Example","World",true).save(path);
-      check(MqttSettings.load(path).extended,"extended scope roundtrip");
-      MqttSettings disabled=new MqttSettings(false,"","","","");
-      disabled.save(path);
-      check(!MqttSettings.load(path).enabled,"disabled settings roundtrip");
-      MqttSettings settings=new MqttSettings(true,"ssl://example.invalid:8883","local-test","TestToon","TestWorld");
+      Files.write(path,"enabled=true\nbroker=tcp://host:1883\ncharacter=Example\nworld=World\nextended=true\n".getBytes(StandardCharsets.ISO_8859_1));
+      MqttSettings legacy=MqttSettings.load(path);
+      check(!legacy.enabled&&legacy.extended&&legacy.broker.equals("tcp://host:1883"),
+          "legacy connection preserved, background sync explicitly enabled");
+      MqttSettings settings=new MqttSettings(true,"ssl://example.invalid:8883","local-test",true,15);
       settings.save(path);
       MqttSettings loaded=MqttSettings.load(path);
-      check(!loaded.extended,"base scope roundtrip");
-      check(loaded.enabled&&loaded.broker.equals(settings.broker)&&loaded.username.equals(settings.username),"connection settings roundtrip");
-      check(loaded.character.equals(settings.character)&&loaded.world.equals(settings.world),"character settings roundtrip");
-      check("lotro/character_testtoon/companion/".equals(loaded.topicRoot()),"existing HA topic contract");
+      check(loaded.sameConfiguration(settings)&&loaded.enabled,"running state and all settings survive restart");
+      settings.withEnabled(false).save(path);
+      loaded=MqttSettings.load(path);
+      check(!loaded.enabled&&loaded.intervalMinutes==15&&loaded.extended,"stopped state survives restart");
       for(String broker:new String[]{"mqtt://host:1883","tcp://host","tcp://user:pass@host:1883","tcp://host:1883/path","ssl://host:65536","ssl://host:8883?test"}) {
-        reject(new MqttSettings(true,broker,"","TestToon","World"));
+        reject(new MqttSettings(true,broker,"",false,10));
       }
-      reject(new MqttSettings(true,"tcp://host:1883","","Test/Toon","World"));
-      reject(new MqttSettings(true,"tcp://host:1883","","TestToon",""));
+      reject(new MqttSettings(true,"tcp://host:1883","",false,1));
+      Files.write(path,"periodicEnabled=true\nbroker=tcp://host:1883\nintervalMinutes=invalid\n".getBytes(StandardCharsets.ISO_8859_1));
+      check(!MqttSettings.load(path).enabled,"malformed interval fails closed");
       char[] secret="synthetic-test-secret".toCharArray();
       MqttSessionCredentials.remember(settings,secret);
       check(MqttSessionCredentials.hasSession(settings),"session stored");
       char[] resolved=MqttSessionCredentials.resolve(settings);
       check(Arrays.equals(secret,resolved),"session resolves");
       Arrays.fill(resolved,'\0');
-      MqttSettings other=new MqttSettings(true,"ssl://other.invalid:8883","local-test","TestToon","TestWorld");
+      MqttSettings other=new MqttSettings(true,"ssl://other.invalid:8883","local-test",false,10);
       check(!MqttSessionCredentials.hasSession(other),"session scoped to broker");
       MqttSessionCredentials.remember(other,new char[0]);
       check(!MqttSessionCredentials.hasSession(settings),"changing broker forgets old credential");
@@ -60,7 +58,7 @@ public final class MqttSettingsSelfTest {
   }
 
   private static void reject(MqttSettings settings) {
-    try { settings.validateExport(); }
+    try { settings.validateSync(); }
     catch(IllegalArgumentException ex) { return; }
     throw new AssertionError("Invalid settings accepted");
   }
@@ -69,3 +67,4 @@ public final class MqttSettingsSelfTest {
     if(!value) throw new AssertionError(label);
   }
 }
+

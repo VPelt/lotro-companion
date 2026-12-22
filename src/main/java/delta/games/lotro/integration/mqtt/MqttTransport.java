@@ -58,7 +58,7 @@ final class MqttTransport {
   /** Human-readable diagnostics without exception messages, broker URLs or credentials. */
   static String describe(Throwable error) {
     for(Throwable cause=error;cause!=null;cause=cause.getCause()) {
-      if(cause instanceof IllegalArgumentException) return "Invalid MQTT settings. Review the broker, character and world.";
+      if(cause instanceof IllegalArgumentException) return "Invalid MQTT settings. Review the broker connection and synchronization settings.";
       if(cause instanceof MissingPasswordException) return "Enter a password or set LOTRO_MQTT_PASSWORD.";
       if(cause instanceof SSLException) return "TLS verification failed. Check the broker certificate and host name.";
       if(cause instanceof java.net.UnknownHostException) return "Broker host could not be resolved.";
@@ -76,3 +76,4 @@ final class MqttTransport {
     private static final long serialVersionUID=1L;
   }
 }
+

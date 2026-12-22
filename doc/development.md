@@ -68,7 +68,7 @@ installation is required; any external user-data location specifically
 configured in existing preferences is not automatically migrated.
 
 Read [home-assistant-mqtt.md](home-assistant-mqtt.md) to enable and test MQTT.
-The export is disabled by default; starting from source does not send anything.
+Synchronization is stopped by default. Once enabled, the saved state resumes on subsequent launches; use Stop sync on the main window to disable it persistently.
 
 ## Visual Studio Code (Windows)
 
@@ -126,3 +126,4 @@ so the production compilation option was left unchanged and must be tested on
 a full JDK. A full Companion build and native-client import still require the
 real distribution's dependencies on Windows. Live MQTT publication must be
 checked on the actual development machine.
+

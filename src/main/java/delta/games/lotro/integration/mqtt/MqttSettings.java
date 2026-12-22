@@ -11,22 +11,25 @@ import java.nio.file.StandardCopyOption;
 import java.util.Locale;
 import java.util.Properties;
 
-/** Non-secret, local settings shared by the dialog and exporter. */
+/** The single persistent configuration for periodic import and MQTT forwarding. */
 final class MqttSettings {
-  final boolean enabled, extended;
-  final String broker, username, character, world;
+  static final int[] INTERVALS={5,10,15,30,60};
+  static final int DEFAULT_INTERVAL=10;
+  final boolean enabled,extended;
+  final String broker,username;
+  final int intervalMinutes;
 
-  MqttSettings(boolean enabled, String broker, String username, String character, String world) {
-    this(enabled,broker,username,character,world,false);
-  }
-
-  MqttSettings(boolean enabled, String broker, String username, String character, String world, boolean extended) {
+  MqttSettings(boolean enabled,String broker,String username,boolean extended,int intervalMinutes) {
     this.enabled=enabled;
-    this.extended=extended;
     this.broker=clean(broker);
     this.username=clean(username);
-    this.character=clean(character);
-    this.world=clean(world);
+    this.extended=extended;
+    this.intervalMinutes=intervalMinutes;
+  }
+
+  static MqttSettings defaults() { return new MqttSettings(false,"","",false,DEFAULT_INTERVAL); }
+  MqttSettings withEnabled(boolean value) {
+    return new MqttSettings(value,broker,username,extended,intervalMinutes);
   }
 
   private static String clean(String value) { return value==null?"":value.trim(); }
@@ -42,9 +45,19 @@ final class MqttSettings {
     if(Files.exists(path)) {
       try(InputStream in=Files.newInputStream(path)) { p.load(in); }
     }
-    return new MqttSettings("true".equalsIgnoreCase(p.getProperty("enabled")),p.getProperty("broker"),
-        p.getProperty("username"),p.getProperty("character"),p.getProperty("world"),
-        "true".equalsIgnoreCase(p.getProperty("extended")));
+    // Old "enabled" only authorized export after a manual import, not background imports of all characters.
+    boolean enabled="true".equalsIgnoreCase(p.getProperty("periodicEnabled"));
+    int minutes=DEFAULT_INTERVAL;
+    try { minutes=Integer.parseInt(p.getProperty("intervalMinutes",Integer.toString(DEFAULT_INTERVAL))); }
+    catch(NumberFormatException ex) { enabled=false; }
+    if(!validInterval(minutes)) { minutes=DEFAULT_INTERVAL; enabled=false; }
+    return new MqttSettings(enabled,p.getProperty("broker"),p.getProperty("username"),
+        "true".equalsIgnoreCase(p.getProperty("extended")),minutes);
+  }
+
+  static boolean validInterval(int minutes) {
+    for(int value:INTERVALS) if(value==minutes) return true;
+    return false;
   }
 
   void validateConnection() {
@@ -57,35 +70,45 @@ final class MqttSettings {
       throw new IllegalArgumentException("Use ssl://host:8883 or tcp://host:1883, without credentials or a path.");
   }
 
-  void validateExport() {
+  void validateSync() {
     validateConnection();
-    if(!character.matches("[A-Za-z0-9]+"))
-      throw new IllegalArgumentException("Select or enter a character name (letters and numbers).");
-    if(world.isEmpty()) throw new IllegalArgumentException("Select or enter the exact game world.");
+    if(!validInterval(intervalMinutes)) throw new IllegalArgumentException("Select a valid synchronization interval.");
   }
 
-  String topicRoot() {
-    return character.matches("[A-Za-z0-9]+")?
-      "lotro/character_"+character.toLowerCase(Locale.ROOT)+"/companion/":"";
+  static boolean validIdentity(String character,String world) {
+    return character!=null&&character.matches("[A-Za-z0-9]+")&&world!=null&&!world.trim().isEmpty();
+  }
+
+  static String topicRoot(String character) {
+    if(character==null||!character.matches("[A-Za-z0-9]+"))
+      throw new IllegalArgumentException("Invalid imported character name.");
+    return "lotro/character_"+character.toLowerCase(Locale.ROOT)+"/companion/";
+  }
+
+  boolean sameConfiguration(MqttSettings other) {
+    return other!=null&&enabled==other.enabled&&extended==other.extended&&
+        intervalMinutes==other.intervalMinutes&&broker.equals(other.broker)&&username.equals(other.username);
   }
 
   void save() throws Exception { save(settingsFile()); }
 
   void save(Path path) throws Exception {
-    if(enabled) validateExport();
-    else if(!broker.isEmpty()) validateConnection();
+    if(enabled) validateSync();
+    else {
+      if(!broker.isEmpty()) validateConnection();
+      if(!validInterval(intervalMinutes)) throw new IllegalArgumentException("Select a valid synchronization interval.");
+    }
     Properties p=new Properties();
-    p.setProperty("enabled",Boolean.toString(enabled));
+    p.setProperty("periodicEnabled",Boolean.toString(enabled));
+    p.setProperty("intervalMinutes",Integer.toString(intervalMinutes));
     p.setProperty("extended",Boolean.toString(extended));
     p.setProperty("broker",broker);
     if(!username.isEmpty()) p.setProperty("username",username);
-    p.setProperty("character",character);
-    p.setProperty("world",world);
     Path parent=path.toAbsolutePath().getParent();
     Files.createDirectories(parent);
     Path tmp=Files.createTempFile(parent,"mqtt-",".tmp");
     try {
-      try(OutputStream out=Files.newOutputStream(tmp)) { p.store(out,"LOTRO Companion / Home Assistant (no passwords)"); }
+      try(OutputStream out=Files.newOutputStream(tmp)) { p.store(out,"LOTRO Companion / Home Assistant sync (no passwords)"); }
       try { Files.move(tmp,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING); }
       catch(AtomicMoveNotSupportedException ex) { Files.move(tmp,path,StandardCopyOption.REPLACE_EXISTING); }
     } finally { Files.deleteIfExists(tmp); }

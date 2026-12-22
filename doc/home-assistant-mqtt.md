@@ -1,8 +1,9 @@
-# Home Assistant MQTT export (v1)
+# Home Assistant MQTT synchronization (v1)
 
-Optional one-way export for the Companion's existing local-client import.
-No game-memory handling is added or changed. The import remains usable
-without MQTT, and broker failures do not cause the normal import to fail.
+One optional function: periodically run Companion's existing local-client importer
+and forward the freshly imported character snapshots to Home Assistant over MQTT.
+No game-memory extraction method is added. Normal manual imports remain available
+independently, and MQTT failures do not undo a successful local import.
 
 ## Build locally
 
@@ -22,46 +23,63 @@ test writes JSON only to that output directory. Do not commit the files.
 
 ## Configure from the application
 
-Open **File → Home Assistant…**, or click **Home Assistant…** in the local-client
-import window. Select an existing imported character (its exact name and world
-are filled in), or enter them manually. Enter a broker URI and username, and
-enable automatic export when ready.
+Open **MQTT settings…** on the main window (directly below the existing
+toolbar), from the local-client import window, or from **File → Home Assistant…**.
+All entry points open the same settings. Configure the broker, username/password,
+interval (5, 10, 15, 30 or 60 minutes), optional extra snapshot groups, and
+**Enable periodic import and MQTT forwarding**. The first run starts immediately
+when enabled; subsequent runs wait the selected interval after completion.
+The main-window **Start sync / Stop sync** button changes the same saved enabled
+setting; the status shows a running import/forward, last result, waiting state or
+next countdown. No import window needs to stay open.
+
+There is no fixed character/world setting: every cycle discovers the running LOTRO
+client, imports its actual character with the ordinary importer and uses the
+completed import's character/world to locate the local XML. If several clients
+are running, Companion waits rather than selecting one arbitrarily. No manual
+import or successful prior export is required to start. Manual imports use the
+same underlying worker lock but do not trigger this separate scheduled workflow.
 
 **Test connection** establishes a short-lived MQTT connection using the entered
 fields. It runs on a background worker; no topics are published or changed.
 A successful test verifies broker authentication, not publish permission.
-The separate export status records the last attempt in the running process,
-including how many selected snapshots were actually published or skipped.
-The import window shows a compact summary and a per-group tooltip; the settings
-window also has a **Details…** button. Broker connection tests never publish.
+The last-export status records how many selected snapshots were published or
+skipped; details remain available in the settings window.
 
-For an authenticated broker, type a password in the dialog and save it for this
-application session, or supply `LOTRO_MQTT_PASSWORD` in the process environment.
+For an authenticated broker, type a password and save it for this application
+session, or supply `LOTRO_MQTT_PASSWORD` in the process environment.
 Passwords are never persisted by the integration. A remembered password is
 scoped to the broker and username; selecting a different connection does not
 reuse it. Forget password clears the session value, not any externally supplied
-environment variable. On restart, re-enter the session password or use the
-environment variable. TLS validates the broker's certificate and host name.
+environment variable. For unattended restart with an authenticated broker,
+make the environment variable available to Companion at launch. Otherwise
+periodic local import still resumes, but forwarding fails until the password
+is supplied. TLS validates the broker's certificate and host name.
 Unencrypted TCP is intended only for a trusted local network.
 
-The same settings can still be managed manually at
+The same settings can be managed at
 `%USERPROFILE%\.lotrocompanion\mqtt.properties` on Windows
-(`~/.lotrocompanion/mqtt.properties` elsewhere):
+(`~/.lotrocompanion/mqtt.properties` elsewhere; restart Companion after external edits):
 
-    enabled=true
+    periodicEnabled=true
+    intervalMinutes=10
     broker=ssl://YOUR_BROKER:8883
     username=YOUR_MQTT_USERNAME
-    character=YOUR_CHARACTER
-    world=YOUR_EXACT_WORLD_NAME
     extended=false
 
-Omit username for a broker explicitly configured for anonymous access.
-With no file or with `enabled=false`, nothing is exported. Only the matching
-character and world are exported. The character is used in the existing
-topic name, so configure only one world/character per topic.
+Omit username for anonymous access. Missing settings default to stopped.
+Both enabled and stopped states persist across application restart. Legacy
+`enabled`, `character` and `world` properties are no longer used: broker and
+scope are preserved, but the old manual-export authorization does not silently
+enable background synchronization of any character. Click **Start sync** once
+after upgrading.
 
-After selecting and importing the character in Companion, groups whose
-XML files were freshly written during that import are published to:
+The existing topic contract is character-name based, not world based. Do not
+use identical character names on multiple worlds with this v1 contract; they
+would share the same MQTT topic. No HA topic or discovery schema is changed.
+
+After the periodic import completes, groups whose XML files were freshly written
+during that import are published to:
 
 | Topic suffix under lotro/character_<lowercase-character>/companion/ | Data |
 | --- | --- |
@@ -81,10 +99,7 @@ their existing topic definitions.
 In **File → Home Assistant…**, select **Include extra character data** to
 enable six additional topic suffixes below the same character prefix.
 This is equivalent to `extended=true` in mqtt.properties. The default,
-including for existing settings files, is false. Changing the export scope
-requires another successful manual import before periodic mode can be armed.
-Select applicable groups in the normal Companion import dialog; the MQTT
-extension does not add extraction capabilities.
+including for existing settings files, is false. The periodic importer uses the standard Companion default selection (all extractable groups except archive gear); the MQTT option only controls which supported fresh files are forwarded. No extraction capabilities are added.
 
 | Topic suffix | Local character file | Snapshot data |
 | --- | --- | --- |
@@ -142,74 +157,52 @@ thread. Broker failures are logged without passwords or payloads. A
 publish can fail halfway through a group of snapshots; each retained
 topic is independently valid, and the next successful import can refresh it.
 
-## First live acceptance check
+## Periodic behavior and live acceptance check
 
-1. Open Home Assistant settings. Configure the broker, character and world,
-   enter the password or use the environment, test the connection and save.
-2. Run the normal local-client import. Check the export status in the dialog or log.
-3. Check all five existing HA sensors for the new snapshot date/checksum.
-   If extended export is enabled, inspect the six additional topics separately,
-   comparing counts and known IDs with the freshly imported Companion data.
-   New topics require HA consumers; verify before showing their values on a dashboard.
-4. Verify a newly completed quest or a changed reputation value.
-5. Turn off the broker, confirm that the normal import still completes.
-6. Disable automatic export in the settings window.
+- The application-wide timer is independent of the import window. Closing the
+  window or opening settings does not stop it. Changes are applied only on Save.
+- Each cycle runs process discovery, local import and MQTT forwarding on one
+  background worker; simultaneous manual and automatic imports are forbidden.
+  An automatic cycle waits for any ongoing manual import.
+- No client, multiple clients, inaccessible client, missing completed identity,
+  import errors and MQTT failures all leave synchronization enabled and retry
+  at the next interval. No old snapshots are published if import failed.
+- Stop is persistent, prevents new runs, and lets an already-running local
+  import finish. Stopping or saving changed settings before forwarding checks
+  suppresses publication from that job; a network send already in progress may
+  finish. Closing Companion stops its timer without altering its saved state.
+- MQTT forwarding preserves previous retained data for unavailable/skipped
+  groups. The next cycle attempts forwarding freshly imported files again;
+  no independent periodic MQTT-only task or continuous broker connection exists.
 
-## Optional periodic synchronization
+On Windows using the real Companion distribution:
 
-After the first successful manual import **and** MQTT publication, the import
-window offers a session-local automatic import control:
+1. Configure the broker, enable sync, and choose a 5-minute interval. Verify
+   the main window changes from importing to publishing to the next countdown.
+   Close the import dialog and wait for a second cycle.
+2. Check Home Assistant's existing five MQTT sensors (and six extended topics
+   if enabled) against the current character's snapshots. Switch from one
+   character to another in the same game client; confirm the new topic prefix.
+3. Log out or close LOTRO; verify the waiting/retry state and no stale upload.
+   Launch LOTRO again and log in; verify recovery without manual re-arming.
+   Open multiple clients; verify that no client is chosen automatically.
+4. Trigger a manual import while the timer is due; verify mutual exclusion.
+5. Turn off the broker; verify local import completes and the main status
+   indicates failed forwarding. Restore broker and verify the next cycle.
+6. Stop synchronization and restart Companion; verify it is still stopped.
+   Start synchronization, exit Companion, relaunch and verify it resumes.
 
-- Select 5, 10, 15, 30 or 60 minutes (default 10) and click **Start automatic**.
-- The timer repeats the selected import scope, using the existing Companion
-  process discovery and importer. Select the import groups you want before
-  starting; the process and scope controls are locked while automatic mode runs.
-- The next interval starts when extraction and MQTT publication have completed,
-  not when the previous run started. A monotonic countdown is displayed.
-  Imports cannot overlap, even if a dialog is closed and reopened.
-- **Stop automatic** prevents future runs; an already-running import can
-  finish. Closing/hiding the import window or opening its MQTT settings also
-  stops automatic mode. It is not automatically re-enabled on application startup.
-- Before a repeat import, the existing process discovery must find exactly one
-  process matching the manually verified selection and its display label.
-  If that verification fails, the mode pauses rather than choosing another process.
-- The imported character/world, enabled MQTT broker/user and export scope are checked against
-  the manually verified target before publication. A changed identity receives
-  no MQTT publication (the regular Companion importer may already have updated
-  its local character data). Import failure, MQTT failure, missing credentials or
-  a changed target pauses automatic mode; verify again with a manual import.
-- If no freshly written XML snapshots are available, the previous retained
-  state is preserved. No MQTT connection is needed for an unchanged snapshot;
-  connectivity is checked on the next actual publication.
+## Tests
 
-The actual process identity comparison depends on the installed Companion
-memory-library implementation of process equality/display. The scheduler fails
-closed if it cannot verify that identity; verify against the real Windows
-client before relying on repeat imports. A live test should exercise two
-automatic cycles, Stop, changing/restarting the game client, and a broker
-failure on a changed snapshot.
-
-No new HA entities or continuous broker connection are created. The timer and
-last-export status are session-local. No new game-memory extraction method
-has been added.
-
-## Settings tests
-
-Compile and run `MqttSettingsSelfTest` alongside `MqttSettings` and
-`MqttSessionCredentials` using a local JDK. It exercises disabled defaults,
-atomic settings round-trip, input validation, the unchanged topic prefix,
-credential scoping and non-persistence without a broker.
-The Swing panel has been checked in a headless Java layout preview with
-synthetic character data; the real Windows look-and-feel, complete Companion
-build, authentication and publish permissions still require local verification.
-
-The scheduler and target-pinning self-tests are
-`PeriodicImportScheduleSelfTest` and `PeriodicTargetSelfTest`. They cover explicit
-arming, non-overlap, delay after completion, stop after current run, pausing
-on failure, and refusing a changed target before publication. The changed
-Java sources were checked with Java 8 source/target settings against local API
-test doubles, and the control panel was rendered headlessly. The complete
-Companion dependency build and actual LOTRO/MQTT cycles are still unverified.
+`MqttSettingsSelfTest` verifies legacy migration, enabled/stopped persistence,
+interval validation, dynamic topic roots, and session-only credential behavior.
+`PeriodicImportScheduleSelfTest` verifies immediate first run, serialized
+cycles, completion-relative interval, retry after failures, settings changes
+and persistent-stop scheduler semantics; it checks ambiguous process selection.
+`PeriodicTargetSelfTest` verifies dynamic identity/topic naming and suppresses
+forwarding when settings change or synchronization is stopped.
+The complete Companion build and native Windows client/MQTT acceptance checks
+require the official local runtime and a real broker.
 
 ## Extended snapshot tests
 
@@ -218,7 +211,6 @@ lotro-core's actual XML writers (WalletXMLWriter, SkillsStatusXMLWriter,
 TitlesStatusXMLWriter, EmotesStatusXMLWriter, DiscoveredDestinationsXMLWriter,
 BirdsStatusXMLWriter). It checks opt-in data conversion, exact IDs, explicit
 availability, zero quantities, duplicate/invalid records, secure XML parsing,
-and the complete-ID-list payload size policy. The settings and periodic target
-self-tests cover opt-in persistence, backwards-compatible defaults and rejection
-of a changed scope. Real import/export data and the six new retained topics
+and the complete-ID-list payload size policy. The settings and periodic target self-tests cover opt-in persistence, legacy migration and rejection of a changed scope. Real import/export data and the six new retained topics
 still need acceptance testing with the Windows client and MQTT broker.
+

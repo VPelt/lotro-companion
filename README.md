@@ -58,5 +58,6 @@ Threads in the LOTRO Forum:
 
 ## Development on this fork
 
-This fork adds an optional Home Assistant MQTT export following a successful local-client character import. See [local development from source](doc/development.md) to clone, compile and run the complete application locally without GitHub Actions, and [MQTT setup](doc/home-assistant-mqtt.md) to configure the export.
+This fork adds optional periodic local-client character import and Home Assistant MQTT forwarding, controllable from the main window. See [local development from source](doc/development.md) to clone, compile and run the complete application locally without GitHub Actions, and [MQTT setup](doc/home-assistant-mqtt.md) to configure the export.
+
 
