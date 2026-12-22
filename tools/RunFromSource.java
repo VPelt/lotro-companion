@@ -3,6 +3,9 @@ import java.net.URI;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.regex.*;
+import java.util.zip.*;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.*;
@@ -15,7 +18,7 @@ import org.w3c.dom.Element;
 
 /**
  * Builds the entire checked-out Companion source tree with a local JDK and
- * the libraries/data named in an installed distribution's launcher.xml.
+ * the third-party libraries and game data in the checkout-local runtime/ directory.
  * The distribution's own application JAR is deliberately excluded.
  */
 public class RunFromSource {
@@ -27,32 +30,40 @@ public class RunFromSource {
   private static final String PAHO_URL = "https://repo.maven.apache.org/maven2/org/eclipse/paho/org.eclipse.paho.client.mqttv3/1.2.5/" + PAHO_NAME;
 
   public static void main(String[] args) throws Exception {
-    if(args.length==0 || Arrays.asList(args).contains("--help")) {
-      System.out.println("Usage: java tools/RunFromSource.java <installed-Companion-directory> [--build-only | --debug] [--paho <local-jar>]");
-      System.out.println("Run from the root of your checkout with JDK 17+. Close the normal Companion before launching.");
+    if(Arrays.asList(args).contains("--help")) {
+      System.out.println("Usage: java tools/RunFromSource.java [--build-only | --debug] [--paho <local-jar>]");
+      System.out.println("Prepare once: java tools/RunFromSource.java --prepare <official ZIP or extracted folder>");
+      System.out.println("Default runtime: runtime/ (inside the source checkout). An explicit legacy directory is also accepted.");
+      return;
+    }
+    Path repo=Paths.get("").toRealPath();
+    if(args.length>0 && "--prepare".equals(args[0])) {
+      if(args.length!=2) throw new IllegalArgumentException("--prepare requires one ZIP or directory path.");
+      prepareRuntime(repo, Paths.get(args[1]).toRealPath());
       return;
     }
     boolean buildOnly=false;
     boolean debug=false;
     Path providedPaho=null;
-    for(int i=1;i<args.length;i++) {
+    int firstOption=args.length>0 && !args[0].startsWith("--")?1:0;
+    for(int i=firstOption;i<args.length;i++) {
       if("--build-only".equals(args[i])) buildOnly=true;
       else if("--debug".equals(args[i])) debug=true;
       else if("--paho".equals(args[i]) && i+1<args.length) providedPaho=Paths.get(args[++i]).toRealPath();
       else throw new IllegalArgumentException("Unknown or incomplete option: "+args[i]);
     }
     if(buildOnly && debug) throw new IllegalArgumentException("--build-only and --debug cannot be combined.");
-    Path repo=Paths.get("").toRealPath();
     Path src=repo.resolve("src/main/java");
     Path resources=repo.resolve("src/main/resources");
-    Path install=Paths.get(args[0]).toRealPath();
+    Path install=locateRuntime(firstOption==1?Paths.get(args[0]).toAbsolutePath():repo.resolve("runtime"));
+    System.out.println("Using Companion runtime: "+install);
     if(!Files.isRegularFile(src.resolve("delta/games/lotro/Main.java")) ||
         !Files.isRegularFile(src.resolve("delta/games/lotro/integration/mqtt/HomeAssistantMqttExport.java")))
       throw new IOException("Run from the checkout of the MQTT branch.");
     if(ToolProvider.getSystemJavaCompiler()==null) throw new IOException("Use a full JDK 17+, not a JRE.");
     if(!Files.isDirectory(resources)) throw new IOException("Checkout has no source resources.");
     if(!Files.isDirectory(install.resolve("data"))) throw new IOException("Companion game data directory not found.");
-    List<Path> libs=readLauncher(install);
+    List<Path> libs=readLibraries(install);
 
     Path build=repo.resolve("target/local-dev");
     Files.createDirectories(build);
@@ -84,11 +95,165 @@ public class RunFromSource {
     Path argfile=classes.resolveSibling(classes.getFileName()+".args");
     // Enable JDWP only for the child application JVM, and only on loopback.
     String debugOption=debug?"-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:5005\n":"";
-    Files.writeString(argfile,"-Xms256m\n-Xmx1024m\n-Duser.language=en\n"+debugOption+"-cp\n"+quote(join(runtime))+"\n"+MAIN+"\n",StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
+    String logging=Files.isRegularFile(install.resolve("logback.xml"))?"-Dlogback.configurationFile=logback.xml\n":"";
+    Files.writeString(argfile,"-Xms256m\n-Xmx1024m\n-Duser.language=en\n"+logging+debugOption+"-cp\n"+quote(join(runtime))+"\n"+MAIN+"\n",StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
     System.out.println("Starting freshly compiled Companion (not the installed application JAR).");
     System.out.println("Using existing data and preferences; do not run the stock Companion in parallel.");
     int exit=new ProcessBuilder(java.toString(),"@"+argfile).directory(install.toFile()).inheritIO().start().waitFor();
     if(exit!=0) System.exit(exit);
+  }
+
+
+  private static boolean isRuntime(Path p) {
+    return Files.isDirectory(p.resolve("lib")) && Files.isDirectory(p.resolve("data"));
+  }
+
+  private static Path locateRuntime(Path base) throws IOException {
+    if(isRuntime(base)) return base.toRealPath();
+    List<Path> candidates=new ArrayList<>();
+    if(Files.isDirectory(base)) {
+      // Official ZIP may contain an outer "LotRO Companion" directory.
+      try(Stream<Path> dirs=Files.find(base,2,(p,a)->a.isDirectory() && isRuntime(p))) {
+        candidates=dirs.map(Path::toAbsolutePath).distinct().collect(Collectors.toList());
+      }
+    }
+    if(candidates.size()==1) return candidates.get(0).toRealPath();
+    if(candidates.size()>1) throw new IOException("Multiple Companion runtimes found under "+base+
+        ". Keep only one active runtime or pass an explicit directory: "+candidates);
+    throw new IOException("No Companion runtime (lib and data folders) found under "+base+
+        ". Run the VS Code task 'Companion: Prepare local runtime' using the official ZIP or extracted folder.");
+  }
+
+  private static void prepareRuntime(Path repo, Path source) throws Exception {
+    Path base=repo.resolve("runtime"), target=base.resolve("distribution");
+    Files.createDirectories(base);
+    if(Files.exists(target) || isRuntime(base))
+      throw new IOException("A runtime already exists in "+base+". It may contain character data; setup will not overwrite it.");
+    try(Stream<Path> dirs=Files.find(base,2,(p,a)->a.isDirectory()&&isRuntime(p))) {
+      if(dirs.findAny().isPresent()) throw new IOException("An existing runtime was found in "+base+"; setup will not overwrite it.");
+    }
+    Path stage=Files.createTempDirectory(base,".prepare-");
+    try {
+      Path root;
+      if(Files.isDirectory(source)) {
+        Path original=locateRuntime(source);
+        if(stage.startsWith(original)) throw new IOException("Runtime source must not contain the setup destination.");
+        root=stage.resolve("distribution");
+        Files.createDirectory(root);
+        copyTree(original.resolve("lib"),root.resolve("lib"));
+        copyTree(original.resolve("data"),root.resolve("data"));
+        for(String name:Arrays.asList("launcher.xml","logback.xml"))
+          if(Files.isRegularFile(original.resolve(name))) Files.copy(original.resolve(name),root.resolve(name));
+      } else {
+        if(!source.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip"))
+          throw new IOException("Use the official Companion ZIP archive or an extracted directory (not an installer EXE).");
+        Path extracted=stage.resolve("archive");
+        Files.createDirectory(extracted);
+        try(ZipInputStream zip=new ZipInputStream(Files.newInputStream(source))) {
+          ZipEntry entry;
+          while((entry=zip.getNextEntry())!=null) {
+            String name=entry.getName().replace('\\','/');
+            Path out=extracted.resolve(name).normalize();
+            if(!out.startsWith(extracted) || out.equals(extracted) || name.contains(":"))
+              throw new IOException("Unsafe ZIP entry: "+entry.getName());
+            if(entry.isDirectory()) Files.createDirectories(out);
+            else {
+              Files.createDirectories(out.getParent());
+              Files.copy(zip,out);
+            }
+            zip.closeEntry();
+          }
+        }
+        Path original=locateRuntime(extracted);
+        root=stage.resolve("distribution");
+        Files.createDirectory(root);
+        // Keep only the runtime inputs, not the stock executable/updater.
+        for(String name:Arrays.asList("lib","data","launcher.xml","logback.xml"))
+          if(Files.exists(original.resolve(name))) Files.move(original.resolve(name),root.resolve(name));
+      }
+      readLibraries(root);
+      Files.move(root,target); // no overwrite; retain any existing data
+      System.out.println("Local runtime prepared: "+target);
+      System.out.println("Run Companion: Build, Build and run, or F5. No separate Companion installation is used.");
+    } finally {
+      try(Stream<Path> files=Files.walk(stage)) {
+        for(Path p:files.sorted(Comparator.reverseOrder()).collect(Collectors.toList())) Files.deleteIfExists(p);
+      }
+    }
+  }
+
+  private static void copyTree(Path source, Path target) throws IOException {
+    Files.walkFileTree(source,new SimpleFileVisitor<Path>() {
+      @Override public FileVisitResult preVisitDirectory(Path dir,BasicFileAttributes attrs) throws IOException {
+        Files.createDirectory(target.resolve(source.relativize(dir)));
+        return FileVisitResult.CONTINUE;
+      }
+      @Override public FileVisitResult visitFile(Path file,BasicFileAttributes attrs) throws IOException {
+        if(!attrs.isRegularFile()) throw new IOException("Non-regular runtime file: "+file);
+        Files.copy(file,target.resolve(source.relativize(file)));
+        return FileVisitResult.CONTINUE;
+      }
+    });
+  }
+
+  private static List<Path> readLibraries(Path install) throws Exception {
+    if(Files.isRegularFile(install.resolve("launcher.xml"))) return readLauncher(install);
+    System.out.println("No launcher.xml; discovering dependencies in "+install.resolve("lib"));
+    Path lib=install.resolve("lib").toRealPath();
+    if(!lib.startsWith(install)) throw new IOException("Library directory outside the runtime.");
+    List<Path> paths=new ArrayList<>();
+    Path patches=lib.resolve("patches");
+    if(Files.isDirectory(patches)) {
+      Path real=patches.toRealPath();
+      if(!real.startsWith(install)) throw new IOException("Patch directory outside the runtime.");
+      checkResourceDirectory(real);
+      paths.add(real);
+    }
+    Map<String,Path> artifacts=new HashMap<>();
+    Pattern versioned=Pattern.compile("^(.+?)-[0-9][A-Za-z0-9._+-]*\\.jar$");
+    List<Path> archives;
+    try(Stream<Path> files=Files.list(lib)) {
+      archives=files.filter(Files::isRegularFile).filter(p->{
+        String name=p.getFileName().toString().toLowerCase(Locale.ROOT);
+        return name.endsWith(".jar") || name.endsWith(".zip");
+      }).sorted().collect(Collectors.toList());
+    }
+    int dependencyCount=0;
+    for(Path archive:archives) {
+      Path p=archive.toRealPath();
+      if(!p.startsWith(install)) throw new IOException("Library outside the runtime: "+archive);
+      String name=p.getFileName().toString();
+      if(isApplication(p)) continue;
+      if(hasEntry(p,PAHO_CLASS)) throw new IOException("Existing Paho dependency in runtime; review its version: "+name);
+      Matcher match=versioned.matcher(name);
+      if(match.matches()) {
+        Path previous=artifacts.putIfAbsent(match.group(1),p);
+        if(previous!=null && !previous.equals(p)) throw new IOException("Multiple versions of a runtime dependency: "+previous+" and "+p+
+            ". Restore a matching launcher.xml or use a clean distribution.");
+      }
+      if(name.toLowerCase(Locale.ROOT).endsWith(".jar")) dependencyCount++;
+      paths.add(p);
+    }
+    if(dependencyCount==0) throw new IOException("No dependency JARs found in "+lib);
+    return paths;
+  }
+
+  private static void checkResourceDirectory(Path p) throws IOException {
+    try(Stream<Path> files=Files.walk(p)) {
+      if(files.anyMatch(f->f.toString().endsWith(".class")||f.toString().endsWith(".jar")))
+        throw new IOException("Compiled launcher patches found; review them before a source-only build: "+p);
+    }
+  }
+
+  private static boolean isApplication(Path p) throws IOException {
+    String name=p.getFileName().toString();
+    if(name.startsWith("delta-lotro-companion-") && name.endsWith(".jar")) {
+      System.out.println("Excluding installed application: "+name);
+      return true;
+    }
+    if(hasEntry(p,MAIN_CLASS) || hasEntry(p,CONTROLLER))
+      throw new IOException("Unexpected application classes in library: "+p);
+    return false;
   }
 
   private static List<Path> readLauncher(Path install) throws Exception {
@@ -112,27 +277,19 @@ public class RunFromSource {
     for(int i=0;i<nodes.getLength();i++) {
       String name=((Element)nodes.item(i)).getAttribute("path");
       if(name.isBlank()) throw new IOException("Empty launcher classpath entry.");
-      Path p=lib.resolve(name).toRealPath();
+      Path candidate=lib.resolve(name);
+      if("patches".equals(name) && !Files.exists(candidate)) continue;
+      Path p=candidate.toRealPath();
       if(!p.startsWith(install)) throw new IOException("Launcher classpath is outside the installation: "+name);
       if(Files.isDirectory(p)) {
-        // Keep configuration/resources (locations.properties), not old compiled patches.
-        try(Stream<Path> files=Files.walk(p)) {
-          if(files.anyMatch(f->f.toString().endsWith(".class")||f.toString().endsWith(".jar")))
-            throw new IOException("Compiled launcher patches found; review them before a source-only build: "+name);
-        }
+        checkResourceDirectory(p);
       } else {
-        if(hasEntry(p,MAIN_CLASS) || hasEntry(p,CONTROLLER)) {
-          if(!p.getFileName().toString().startsWith("delta-lotro-companion-"))
-            throw new IOException("Unexpected application classes in library: "+name);
-          System.out.println("Excluding installed application: "+name);
-          excluded++;
-          continue;
-        }
+        if(isApplication(p)) { excluded++; continue; }
         if(hasEntry(p,PAHO_CLASS)) throw new IOException("Existing Paho dependency in launcher; review its version.");
       }
       if(!paths.contains(p)) paths.add(p);
     }
-    if(excluded!=1 || paths.isEmpty()) throw new IOException("Cannot identify exactly one installed Companion application JAR.");
+    if(excluded>1 || paths.isEmpty()) throw new IOException("Ambiguous application JARs or no runtime dependencies in launcher.xml.");
     return paths;
   }
 

@@ -22,6 +22,26 @@
       "detail": "Install missing extensions from .vscode/extensions.json into the VS Code CLI profile; run explicitly once."
     },
     {
+      "label": "Companion: Prepare local runtime",
+      "type": "process",
+      "command": "java",
+      "args": [
+        "tools/RunFromSource.java",
+        "--prepare",
+        "${input:companionPackage}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [],
+      "detail": "Prepare runtime/distribution from the official ZIP or extracted directory without installing the stock application."
+    },
+    {
       "label": "Companion: Build",
       "type": "process",
       "command": "java",
@@ -38,7 +58,6 @@
       },
       "args": [
         "tools/RunFromSource.java",
-        "${input:companionInstall}",
         "--build-only"
       ],
       "group": {
@@ -57,7 +76,7 @@
           "message": 4
         }
       },
-      "detail": "Compile the complete checked-out application against the installed Companion libraries."
+      "detail": "Compile the complete checked-out application against the checkout-local runtime libraries."
     },
     {
       "label": "Companion: Build and run",
@@ -75,8 +94,7 @@
         "instanceLimit": 1
       },
       "args": [
-        "tools/RunFromSource.java",
-        "${input:companionInstall}"
+        "tools/RunFromSource.java"
       ],
       "problemMatcher": {
         "owner": "companion-javac",
@@ -90,7 +108,7 @@
           "message": 4
         }
       },
-      "detail": "Compile and start the source version (close the normal Companion first)."
+      "detail": "Compile and start the source version (uses checkout-local runtime)."
     },
     {
       "label": "Companion: Build and wait for debugger",
@@ -109,7 +127,6 @@
       },
       "args": [
         "tools/RunFromSource.java",
-        "${input:companionInstall}",
         "--debug"
       ],
       "isBackground": true,
@@ -135,10 +152,9 @@
   ],
   "inputs": [
     {
-      "id": "companionInstall",
+      "id": "companionPackage",
       "type": "promptString",
-      "description": "Full path to the existing Companion installation (contains launcher.xml and data)",
-      "default": "C:\\Gaming\\LOTRO Companion"
+      "description": "Full path to official Companion ZIP or extracted directory containing lib and data (without surrounding quotes)"
     }
   ]
 }

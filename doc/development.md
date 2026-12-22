@@ -1,67 +1,88 @@
 # Local development from the fork
 
-This is the actual full source build, not a patch of an installed application
-JAR. GitHub Actions are not required.
+Build and debug the full checked-out Companion source without GitHub Actions
+or a separately installed Companion. The upstream project depends on Delta
+libraries and game/graphics data that are not in this checkout; these are
+obtained once from the official distribution and stored inside the checkout.
 
 ## Requirements
 
 - Git and a 64-bit JDK 17+ (JDK 21 recommended), with java on PATH.
-- The current LOTRO Companion distribution, unpacked and working.
-  It provides third-party libraries, the native import dependencies, and
-  game/graphics data that are not in this source repository.
+- Official LOTRO Companion ZIP archive from [SourceForge](https://sourceforge.net/projects/lotrocompanion/files/), or an already extracted distribution containing `lib/` and `data/`. No installation or execution of the original application is required.
 - The upstream source project's Maven version is 24.12. The distribution
   release number can use a different format. Compiler errors reveal incompatible
   versions of installed Delta libraries; a release label alone is not proof
   of source compatibility.
 
-## Clone, build and run
-
-In PowerShell or Command Prompt:
+## Clone and prepare the local runtime
 
     git clone --branch feature/home-assistant-mqtt https://github.com/VPelt/lotro-companion.git
     cd lotro-companion
-    java tools/RunFromSource.java "C:\Games\LotRO Companion" --build-only
+    java tools/RunFromSource.java --prepare "C:\Downloads\LotRO Companion.zip"
 
-Use your actual Companion installation directory. The helper reads the
-installation's launcher.xml, preserving its declared dependency order
-and resource archives, but excludes the original Companion application JAR.
-It compiles **all** Java sources under src/main/java against the installed
-third-party libraries with Java 8 API compatibility enabled. It uses
-src/main/resources and the distribution's game data when running.
+Replace the example ZIP path with your actual download. Alternatively pass
+the directory of your existing unpacked Companion. Setup copies the
+libraries, game data and optional launcher/logging configuration into
+`runtime/distribution/`, validates its library layout, and never overwrites
+an existing runtime. The original executable and updater are not needed.
+You can also unpack an archive manually into `runtime/`; the source launcher
+finds one distribution with `lib/` and `data/` up to two directory levels deep.
+
+Runtime files, game data, character data and preferences are ignored by Git.
+The source helper preserves the library/resource order declared in
+`launcher.xml` when present. Without that file it discovers JAR/ZIP
+dependencies in `lib/`, refusing ambiguous versions of the same dependency.
+The original Companion application JAR is excluded; compiled patches are
+rejected to avoid silently using old application code.
+
+## Build and run
+
+    java tools/RunFromSource.java --build-only
+    java tools/RunFromSource.java
+
+The helper compiles **all** Java sources under src/main/java against the local
+runtime dependencies with Java 8 API compatibility enabled. It starts
+delta.games.lotro.Main from the new compiled class directory with
+src/main/resources and the distribution's game data available.
 
 On the first build it downloads the fixed Eclipse Paho 1.2.5 JAR from
 Maven Central over HTTPS and checks the published SHA-1 checksum for
 download integrity. Alternatively, download the official Paho 1.2.5 JAR
 yourself and use `--paho "C:\Downloads\org.eclipse.paho.client.mqttv3-1.2.5.jar"`.
 The cache and compiled classes are kept in the ignored target/local-dev
-directory. No executable, library or game data is modified in the installed
-distribution. Old compiled build directories can be removed from target
-after closing the development instance.
-
-After the build succeeds, close the ordinary Companion and run:
-
-    java tools/RunFromSource.java "C:\Games\LotRO Companion"
-
-This compiles the newest checkout and starts delta.games.lotro.Main from
-the newly compiled class directory, bypassing the distribution's updater
-and installed application JAR. The working directory is your existing
-installation, so its game data is available. The upstream user-data
-configuration is unchanged: both versions may use the same local character
-data and preferences. Close one before opening the other. If desired,
-back up character data before the first development run.
+directory. No executable, library or game data is modified by compilation.
+The application itself may write character data and preferences; the upstream
+user-data configuration is unchanged. Back up important character data before
+the first development run and do not run the stock application in parallel.
+The working directory is the checkout-local runtime. No outside
+installation is required; any external user-data location specifically
+configured in existing preferences is not automatically migrated.
 
 Read [home-assistant-mqtt.md](home-assistant-mqtt.md) to enable and test MQTT.
 The export is disabled by default; starting from source does not send anything.
 
 ## Visual Studio Code (Windows)
 
-Open the checkout folder (the folder containing `pom.xml` and `tools/RunFromSource.java`) in VS Code. Install the required Java extensions (`redhat.java` and `vscjava.vscode-java-debug`) when prompted. They are declared in `.vscode/extensions.json`; VS Code treats those as workspace recommendations rather than enforcing installation. On Windows, use **Terminal → Run Task → Companion: Install required VS Code extensions** to install missing entries from that file into the CLI's current profile and verify the installation. Reload the window afterward. This setup task runs only when explicitly selected; it does not install extensions on folder open. If using a different VS Code profile, install the recommendations from that profile's Extensions view. The tasks use the full JDK's `java` from PATH, not Maven.
+Open the checkout folder (the folder containing `pom.xml` and
+`tools/RunFromSource.java`) in VS Code. Install the Java extensions
+(`redhat.java` and `vscjava.vscode-java-debug`) when prompted.
+They are declared in `.vscode/extensions.json`; VS Code treats those as
+workspace recommendations rather than enforcing installation.
+Use **Terminal → Run Task → Companion: Install required VS Code extensions**
+to install missing entries into the CLI's current profile and verify the
+installation. Reload the window afterward. This setup task runs only when
+explicitly selected. If using a different VS Code profile, install the
+recommendations from that profile's Extensions view.
 
-- **Ctrl+Shift+B**: run the default *Companion: Build* task (compile only).
+- **Terminal → Run Task → Companion: Prepare local runtime**: once, enter the path to the ZIP or the unpacked distribution directory (without surrounding quotes). Skip if you have already manually unpacked it into runtime/.
+- **Ctrl+Shift+B**: the default *Companion: Build* task (compile only).
 - **Terminal → Run Task → Companion: Build and run**: compile and launch the actual source version.
 - **F5**, configuration *Companion: Debug from source*: build with debug symbols, start the actual application JVM suspended and attach the Java debugger. Set breakpoints in `src/main/java`. Only the child JVM listens, on `127.0.0.1:5005`; debugging is opt-in. If the port is occupied, close the previous debug instance or free the port first. Closing/disconnecting the debugger may leave the application running; close Companion or terminate its debug task before another run.
 
-When prompted, enter the installation directory containing `launcher.xml` and `data` (the suggested Windows path is `C:\Gaming\LOTRO Companion`; correct it if your installation is elsewhere). Do not point to the source checkout unless it really is the installed distribution. No broker password belongs in VS Code configuration or Git. MQTT configuration remains in the Companion UI.
+All build/run/debug tasks automatically use the checkout-local runtime and the
+full JDK's java from PATH. They do not ask for a separate installation path.
+No broker password belongs in VS Code configuration or Git. MQTT configuration
+remains in the Companion UI.
 
 ## Change code and rerun
 
@@ -82,14 +103,17 @@ artifacts are resolvable in your local repository, the normal build remains:
     mvn -Dmaven.test.skip=true package
 
 The direct-source helper is the initial local developer workflow when those
-artifacts cannot be resolved through Maven. It uses the official installation
-for dependencies instead of inventing or changing the upstream Maven graph.
+artifacts cannot be resolved through Maven. It uses official distribution
+dependencies instead of inventing or changing the upstream Maven graph.
 No installed application classes are linked into the checkout build.
 
 ## Validation
 
-The source launcher was syntax-checked with Java 21. The full compilation
-of Companion and the Windows native-client import still require the installed
-dependency JARs and a complete JDK (not available in the development sandbox).
-The standalone MQTT snapshot converter passed its local tests; live MQTT
-publication must be checked on the actual Windows installation.
+The setup was checked with synthetic ZIP and directory runtimes, including
+missing launcher.xml, duplicate dependency versions, refusing overwrite and
+rejecting path traversal. A synthetic source build/run also passed using the
+sandbox's current Java API; its stripped JDK does not support --release 8,
+so the production compilation option was left unchanged and must be tested on
+a full JDK. A full Companion build and native-client import still require the
+real distribution's dependencies on Windows. Live MQTT publication must be
+checked on the actual development machine.

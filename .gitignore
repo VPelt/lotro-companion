@@ -33,3 +33,7 @@
 /logs/*.log
 /*-props.txt
 /*-wsl.txt
+
+# Checkout-local Companion runtime (libraries, game data and user data)
+/runtime/*
+!/runtime/README.md
