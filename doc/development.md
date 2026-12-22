@@ -45,7 +45,12 @@ rejected to avoid silently using old application code.
     java tools/RunFromSource.java
 
 The helper compiles **all** Java sources under src/main/java against the local
-runtime dependencies with Java 8 API compatibility enabled. It starts
+runtime dependencies with Java 8 API compatibility enabled. The application
+JVM exports only `java.desktop/sun.swing.table` to classpath libraries using
+`--add-exports=java.desktop/sun.swing.table=ALL-UNNAMED`, because the upstream
+Delta Swing table header renderer extends an internal JDK class. This is a
+local runtime compatibility workaround for JDK 17+; no global Java settings
+or broad module opens are changed. It starts
 delta.games.lotro.Main from the new compiled class directory with
 src/main/resources and the distribution's game data available.
 

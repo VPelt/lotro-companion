@@ -96,7 +96,10 @@ public class RunFromSource {
     // Enable JDWP only for the child application JVM, and only on loopback.
     String debugOption=debug?"-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:5005\n":"";
     String logging=Files.isRegularFile(install.resolve("logback.xml"))?"-Dlogback.configurationFile=logback.xml\n":"";
-    Files.writeString(argfile,"-Xms256m\n-Xmx1024m\n-Duser.language=en\n"+logging+debugOption+"-cp\n"+quote(join(runtime))+"\n"+MAIN+"\n",StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
+    // delta-common-ui still extends an internal Swing table header renderer.
+    // Grant only this export, on the application JVM (not the compiler or VS Code).
+    String swingCompatibility="--add-exports=java.desktop/sun.swing.table=ALL-UNNAMED\n";
+    Files.writeString(argfile,"-Xms256m\n-Xmx1024m\n-Duser.language=en\n"+swingCompatibility+logging+debugOption+"-cp\n"+quote(join(runtime))+"\n"+MAIN+"\n",StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
     System.out.println("Starting freshly compiled Companion (not the installed application JAR).");
     System.out.println("Using existing data and preferences; do not run the stock Companion in parallel.");
     int exit=new ProcessBuilder(java.toString(),"@"+argfile).directory(install.toFile()).inheritIO().start().waitFor();
