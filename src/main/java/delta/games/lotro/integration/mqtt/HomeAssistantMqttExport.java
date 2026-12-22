@@ -13,6 +13,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.logging.Logger;
 
 /** Optional, one-way export after the regular Companion import completes. */
@@ -24,6 +26,50 @@ public final class HomeAssistantMqttExport {
   private static final class ExportResult {
     final String summary,details;
     ExportResult(String summary,String details) { this.summary=summary; this.details=details; }
+  }
+
+  public enum Outcome { PUBLISHED, UNCHANGED, SKIPPED, FAILED }
+
+  /** Non-secret identity of the verified MQTT target. Intentionally not logged. */
+  public static final class PeriodicTarget {
+    private final String broker,username,character,world;
+    private PeriodicTarget(MqttSettings settings) {
+      broker=settings.broker;
+      username=settings.username;
+      character=settings.character.toLowerCase(Locale.ROOT);
+      world=settings.world.toLowerCase(Locale.ROOT);
+    }
+    @Override public boolean equals(Object other) {
+      if(!(other instanceof PeriodicTarget)) return false;
+      PeriodicTarget target=(PeriodicTarget)other;
+      return broker.equals(target.broker)&&username.equals(target.username)&&
+          character.equals(target.character)&&world.equals(target.world);
+    }
+    @Override public int hashCode() { return Objects.hash(broker,username,character,world); }
+  }
+
+  public static final class Attempt {
+    public final Outcome outcome;
+    public final PeriodicTarget target;
+    private Attempt(Outcome outcome,PeriodicTarget target) { this.outcome=outcome; this.target=target; }
+    public boolean canContinue() { return outcome==Outcome.PUBLISHED||outcome==Outcome.UNCHANGED; }
+  }
+
+  private static Attempt failed(Outcome outcome) { return new Attempt(outcome,null); }
+
+  /** Read the current enabled target without connecting or publishing. */
+  public static PeriodicTarget currentTarget(String character,String world) {
+    char[] password=new char[0];
+    try {
+      MqttSettings settings=MqttSettings.load();
+      if(!settings.enabled||!settings.character.equalsIgnoreCase(character)||
+          !settings.world.equalsIgnoreCase(world)) return null;
+      settings.validateExport();
+      password=MqttSessionCredentials.resolve(settings);
+      if(!settings.username.isEmpty()&&password.length==0) return null;
+      return new PeriodicTarget(settings);
+    } catch(Exception ex) { return null; }
+    finally { Arrays.fill(password,'\0'); }
   }
 
   private HomeAssistantMqttExport() {}
@@ -41,23 +87,33 @@ public final class HomeAssistantMqttExport {
   }
 
   /** Call after the normal extractor has returned and reported FINISHED. Never fails the game import. */
-  public static synchronized void afterImport(String character,String world,long startedAt) {
+  public static Attempt afterImport(String character,String world,long startedAt) {
+    return afterImport(character,world,startedAt,null);
+  }
+
+  /** Periodic calls must still match the configuration verified by a manual publication. */
+  public static synchronized Attempt afterImport(String character,String world,long startedAt,PeriodicTarget expected) {
     int[] published={0};
     char[] password=new char[0];
     try {
       MqttSettings config=MqttSettings.load();
-      if(!config.enabled) { report("Disabled","Export disabled."); return; }
+      if(!config.enabled) { report("Disabled","Export disabled."); return failed(Outcome.SKIPPED); }
       config.validateExport();
       if(!config.character.equalsIgnoreCase(character)||!config.world.equalsIgnoreCase(world)) {
         report("Skipped","Skipped: imported character/world does not match.");
-        return;
+        return failed(Outcome.SKIPPED);
+      }
+      PeriodicTarget target=new PeriodicTarget(config);
+      if(expected!=null&&!expected.equals(target)) {
+        report("Skipped","MQTT target changed; verify with another manual import.");
+        return failed(Outcome.SKIPPED);
       }
       CharacterFile toon=CharactersManager.getInstance().getToonById(world,character);
       if(toon==null||!config.character.equalsIgnoreCase(toon.getName())||
           !config.world.equalsIgnoreCase(toon.getServerName())) {
         report("Skipped","Skipped: imported character not found.");
         LOG.warning("MQTT export skipped: imported character not found");
-        return;
+        return failed(Outcome.SKIPPED);
       }
 
       Path root=toon.getRootDir().toPath().toRealPath();
@@ -80,7 +136,11 @@ public final class HomeAssistantMqttExport {
       if(payloads.isEmpty()) {
         report("No changes","No freshly written snapshots; previous MQTT state kept.");
         LOG.info("MQTT export: no freshly written snapshots");
-        return;
+        return new Attempt(Outcome.UNCHANGED,target);
+      }
+      if(expected!=null&&!expected.equals(currentTarget(character,world))) {
+        report("Skipped","MQTT target changed during import; manual verification required.");
+        return failed(Outcome.SKIPPED);
       }
       password=MqttSessionCredentials.resolve(config);
       report("Publishing…","Publishing "+payloads.size()+" snapshot(s).");
@@ -89,10 +149,12 @@ public final class HomeAssistantMqttExport {
       report(published[0]+"/"+CompanionSnapshot.GROUPS.length+" published","Published "+published[0]+"/"+CompanionSnapshot.GROUPS.length+
           " snapshot(s)"+(skipped>0?"; "+skipped+" unchanged/skipped.":"."));
       LOG.info("MQTT export: "+published[0]+" snapshot(s) published");
+      return new Attempt(Outcome.PUBLISHED,target);
     } catch(Exception e) {
       // Do not log broker credentials, exception text or character data.
       report("Export failed","Export failed"+(published[0]>0?" after "+published[0]+" snapshot(s)":"")+". "+MqttTransport.describe(e));
       LOG.warning("MQTT export failed ("+e.getClass().getSimpleName()+"); normal import is unaffected");
+      return failed(Outcome.FAILED);
     } finally { Arrays.fill(password,'\0'); }
   }
 

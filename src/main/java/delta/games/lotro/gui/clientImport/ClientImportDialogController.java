@@ -6,6 +6,11 @@ import java.awt.Insets;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import javax.swing.JButton;
@@ -14,6 +19,7 @@ import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 
 import delta.common.ui.swing.GuiFactory;
 import delta.common.ui.swing.windows.DefaultDialogController;
@@ -29,6 +35,7 @@ import delta.games.lotro.memory.extraction.session.status.ImportStatus;
 import delta.games.lotro.memory.extraction.session.status.ImportStatusData;
 import delta.games.lotro.memory.extraction.session.status.ImportStatusListener;
 import delta.games.lotro.memory.io.MemoryAccess;
+import delta.games.lotro.memory.io.LotroProcessesManager;
 import delta.games.lotro.memory.io.jna.LotroProcess;
 import delta.games.lotro.memory.io.jna.WinInterface;
 import delta.games.lotro.utils.dat.DatInterface;
@@ -47,6 +54,42 @@ public class ClientImportDialogController extends DefaultDialogController implem
   // - start button
   private JButton _startButton;
   private JLabel _mqttStatus;
+  private JButton _mqttSettingsButton;
+  private PeriodicImportControls _autoControls;
+  private Timer _autoTimer;
+  private final PeriodicImportSchedule _schedule=new PeriodicImportSchedule();
+  // A previous dialog can be closed while its import worker is still running.
+  private static final AtomicBoolean IMPORT_IN_PROGRESS=new AtomicBoolean();
+  private VerifiedImport _verified;
+  private String _autoMessage="Complete a manual MQTT export first.";
+  private boolean _disposed;
+
+  private static final class VerifiedImport
+  {
+    final LotroProcess process;
+    final String processLabel,character,world;
+    final HomeAssistantMqttExport.PeriodicTarget target;
+    VerifiedImport(LotroProcess process,String character,String world,HomeAssistantMqttExport.PeriodicTarget target)
+    {
+      this.process=process;
+      this.processLabel=String.valueOf(process);
+      this.character=character;
+      this.world=world;
+      this.target=target;
+    }
+    boolean matchesProcess(LotroProcess candidate)
+    {
+      return candidate!=null&&process.equals(candidate)&&processLabel.equals(String.valueOf(candidate));
+    }
+    boolean matchesCharacter(String[] identity)
+    {
+      return identity!=null&&character.equalsIgnoreCase(identity[0])&&world.equalsIgnoreCase(identity[1]);
+    }
+    boolean targetStillValid()
+    {
+      return target.equals(HomeAssistantMqttExport.currentTarget(character,world));
+    }
+  }
   // - controllers
   private ImportCharacterSelectionController _selectionCtrl;
   private ImportConfigurationPanelController _configCtrl;
@@ -69,6 +112,19 @@ public class ClientImportDialogController extends DefaultDialogController implem
     dialog.setModal(false);
     dialog.setTitle("Import from local client"); // I18n
     dialog.setResizable(false);
+    dialog.addComponentListener(new ComponentAdapter()
+    {
+      @Override public void componentShown(ComponentEvent e)
+      {
+        if (!_disposed&&_autoTimer!=null) _autoTimer.start();
+      }
+      @Override public void componentHidden(ComponentEvent e)
+      {
+        stopAutomatic("Automatic import stopped.");
+        _verified=null;
+        if (_autoTimer!=null) _autoTimer.stop();
+      }
+    });
     dialog.pack();
     WindowController controller=getParentController();
     if (controller!=null)
@@ -148,8 +204,11 @@ public class ClientImportDialogController extends DefaultDialogController implem
     c.fill=GridBagConstraints.HORIZONTAL;
     JPanel selectionPanel=_selectionCtrl.getPanel();
     panel.add(selectionPanel,c);
-    JButton homeAssistant=GuiFactory.buildButton("Home Assistant…"); // I18n
+    JButton homeAssistant=GuiFactory.buildButton("Home Assistant…");
+    _mqttSettingsButton=homeAssistant; // I18n
     homeAssistant.addActionListener(e -> {
+      stopAutomatic("Settings opened; verify again with a manual import.");
+      _verified=null;
       MqttSettingsDialog.show(SwingUtilities.getWindowAncestor(panel));
       refreshMqttStatus();
     });
@@ -161,6 +220,10 @@ public class ClientImportDialogController extends DefaultDialogController implem
     c.weightx=1;
     c.fill=GridBagConstraints.HORIZONTAL;
     panel.add(_mqttStatus,c);
+    _autoControls=new PeriodicImportControls(e -> toggleAutomatic());
+    c=new GridBagConstraints(0,2,2,1,1.0,0.0,GridBagConstraints.WEST,GridBagConstraints.HORIZONTAL,new Insets(5,5,5,5),0,0);
+    panel.add(_autoControls,c);
+    _autoTimer=new Timer(1000,e -> tickAutomatic());
     return panel;
   }
 
@@ -173,54 +236,235 @@ public class ClientImportDialogController extends DefaultDialogController implem
     }
   }
 
-  private void doStart()
+  private void toggleAutomatic()
   {
-    LotroProcess selected=_selectionCtrl.getSelectedProcess();
-    if (selected==null)
+    if (_schedule.isArmed())
     {
+      stopAutomatic(_schedule.isBusy()?"Stopping after current import.":"Automatic import stopped.");
       return;
     }
-    final MemoryAccess memoryAccess=buildMemoryAccess(selected);
-    final ImportConfiguration config=_configCtrl.getConfig();
-    DatInterface datInterface=DatInterface.getInstance();
-    DataFacade dataFacade=datInterface.getFacade();
-    MemoryExtractionSession session=new MemoryExtractionSession(memoryAccess,dataFacade);
-    ImportSession importSession=new ImportSession(config);
-    final AtomicReference<String[]> completed=new AtomicReference<String[]>();
-    importSession.getStatus().setListener(new ImportStatusListener()
+    if (_schedule.isBusy()||IMPORT_IN_PROGRESS.get()||_verified==null||
+        !_selectionCtrl.isReady()||!_verified.matchesProcess(_selectionCtrl.getSelectedProcess())) return;
+    if (!_verified.targetStillValid())
     {
-      @Override
-      public void statusUpdate(ImportStatusData data)
+      _verified=null;
+      stopAutomatic("MQTT settings changed; run a manual import.");
+      return;
+    }
+    _schedule.arm(_autoControls.minutes(),System.nanoTime());
+    lockImportControls();
+  }
+
+  private void stopAutomatic(String reason)
+  {
+    _schedule.stop();
+    _autoMessage=reason;
+    lockImportControls();
+  }
+
+  private void tickAutomatic()
+  {
+    if (_disposed) return;
+    if (_schedule.isArmed()&&!_schedule.isBusy()&&_schedule.secondsUntilNext(System.nanoTime())==0)
+    {
+      if (_verified==null||!_verified.targetStillValid()||
+          !_verified.matchesProcess(_selectionCtrl.getSelectedProcess()))
       {
-        if (data.getImportStatus()==ImportStatus.FINISHED)
-        {
-          completed.set(new String[]{data.getCharacterName(),data.getServer()});
-        }
-        else
-        {
-          completed.set(null);
-        }
-        ClientImportDialogController.this.statusUpdate(data);
+        _verified=null;
+        stopAutomatic("Target changed; run a manual import.");
+        return;
       }
-    });
-    final MainExtractor extractor=new MainExtractor(session,importSession);
-    Runnable r=new Runnable()
+      if (_schedule.beginIfDue(System.nanoTime()))
+        startWorker(_selectionCtrl.getSelectedProcess(),_verified);
+    }
+    refreshControls();
+  }
+
+  private void refreshControls()
+  {
+    if (_disposed||_autoControls==null||_selectionCtrl==null) return;
+    boolean busy=_schedule.isBusy(),armed=_schedule.isArmed();
+    boolean ready=!busy&&!armed&&!IMPORT_IN_PROGRESS.get()&&_verified!=null&&
+        _selectionCtrl.isReady()&&_verified.matchesProcess(_selectionCtrl.getSelectedProcess());
+    String message=_autoMessage;
+    if (busy) message=armed?"Automatic import running…":(_autoMessage.startsWith("Stopping")?"Stopping after current import.":"Import running…");
+    else if (armed)
     {
-      @Override
-      public void run()
+      long seconds=_schedule.secondsUntilNext(System.nanoTime());
+      message=String.format(Locale.ROOT,"Next import in %02d:%02d",seconds/60,seconds%60);
+    }
+    else if (_verified!=null&&!ready) message="Select the verified process again.";
+    else if (_verified==null&&message.startsWith("Ready")) message="Complete a manual MQTT export first.";
+    _autoControls.update(armed,busy,ready,message,
+        "Repeats the selected scope for the verified process; stop or close to prevent further imports.");
+    refreshMqttStatus();
+  }
+
+  private void lockImportControls()
+  {
+    if (_disposed||_selectionCtrl==null||_configCtrl==null) return;
+    boolean editable=!_schedule.isBusy()&&!_schedule.isArmed();
+    _selectionCtrl.setEnabled(editable);
+    _configCtrl.setUiState(editable);
+    if (_mqttSettingsButton!=null) _mqttSettingsButton.setEnabled(!_schedule.isBusy());
+    refreshControls();
+  }
+
+  private void doStart()
+  {
+    if (_disposed||!_selectionCtrl.isReady()||!_schedule.beginManual()) return;
+    _verified=null;
+    startWorker(_selectionCtrl.getSelectedProcess(),null);
+  }
+
+  /** For periodic work, re-use Companion's ordinary process discovery, never another reader. */
+  private LotroProcess verifyProcess(DataFacade facade,VerifiedImport expected) throws Exception
+  {
+    List<LotroProcess> processes=new LotroProcessesManager(facade).fetchDetailedProcesses();
+    LotroProcess matched=null;
+    if (processes!=null)
+    {
+      for (LotroProcess process:processes)
       {
+        if (expected.matchesProcess(process))
+        {
+          if (matched!=null) return null;
+          matched=process;
+        }
+      }
+    }
+    return matched;
+  }
+
+  private void startWorker(final LotroProcess selected,final VerifiedImport expected)
+  {
+    if (selected==null||!IMPORT_IN_PROGRESS.compareAndSet(false,true))
+    {
+      _schedule.finish(false,System.nanoTime());
+      _verified=null;
+      stopAutomatic("Another import is active; verify manually.");
+      lockImportControls();
+      return;
+    }
+    final ImportConfiguration config;
+    final DataFacade facade;
+    try
+    {
+      config=_configCtrl.getConfig();
+      facade=DatInterface.getInstance().getFacade();
+    }
+    catch(Exception ex)
+    {
+      IMPORT_IN_PROGRESS.set(false);
+      _schedule.finish(false,System.nanoTime());
+      _verified=null;
+      stopAutomatic("Import setup failed; try a manual import.");
+      lockImportControls();
+      return;
+    }
+    lockImportControls();
+    Thread worker=new Thread(() -> {
+      String[] identity=null;
+      HomeAssistantMqttExport.Attempt attempt=null;
+      String error=null;
+      try
+      {
+        LotroProcess process=selected;
+        if (expected!=null)
+        {
+          if (!expected.targetStillValid()) throw new IllegalStateException("MQTT target changed");
+          process=verifyProcess(facade,expected);
+          if (process==null)
+          {
+            error="LOTRO process changed or could not be verified.";
+            return;
+          }
+        }
+        final MemoryAccess memoryAccess=buildMemoryAccess(process);
+        if (memoryAccess==null)
+        {
+          error="Cannot connect to the selected LOTRO process.";
+          return;
+        }
+        MemoryExtractionSession session=new MemoryExtractionSession(memoryAccess,facade);
+        ImportSession importSession=new ImportSession(config);
+        final AtomicReference<String[]> completed=new AtomicReference<String[]>();
+        importSession.getStatus().setListener(new ImportStatusListener()
+        {
+          @Override public void statusUpdate(ImportStatusData data)
+          {
+            if (data.getImportStatus()==ImportStatus.FINISHED)
+              completed.set(new String[]{data.getCharacterName(),data.getServer()});
+            else completed.set(null);
+            ClientImportDialogController.this.statusUpdate(data);
+          }
+        });
+        MainExtractor extractor=new MainExtractor(session,importSession);
         long startedAt=System.currentTimeMillis();
         extractor.doIt();
-        String[] character=completed.get();
-        if (character!=null)
+        identity=completed.get();
+        if (identity==null||identity[0]==null||identity[1]==null)
         {
-          HomeAssistantMqttExport.afterImport(character[0],character[1],startedAt);
-          SwingUtilities.invokeLater(() -> refreshMqttStatus());
+          error="Import did not complete successfully.";
+          return;
         }
+        if (expected!=null&&!expected.matchesCharacter(identity))
+        {
+          error="Character or world changed; no MQTT export sent.";
+          return;
+        }
+        attempt=HomeAssistantMqttExport.afterImport(identity[0],identity[1],startedAt,
+            expected!=null?expected.target:null);
       }
-    };
-    Thread t=new Thread(r,"Import worker");
-    t.start();
+      catch(Exception ex)
+      {
+        error="Import or process verification failed.";
+      }
+      finally
+      {
+        final String[] resultIdentity=identity;
+        final HomeAssistantMqttExport.Attempt resultAttempt=attempt;
+        final String resultError=error;
+        IMPORT_IN_PROGRESS.set(false);
+        SwingUtilities.invokeLater(() -> finishWorker(selected,expected,resultIdentity,resultAttempt,resultError));
+      }
+    },"Import worker");
+    try { worker.start(); }
+    catch(RuntimeException ex)
+    {
+      IMPORT_IN_PROGRESS.set(false);
+      finishWorker(selected,expected,null,null,"Import worker could not start.");
+    }
+  }
+
+  private void finishWorker(LotroProcess selected,VerifiedImport expected,String[] identity,
+                            HomeAssistantMqttExport.Attempt attempt,String error)
+  {
+    if (_disposed) return;
+    boolean success=error==null&&attempt!=null&&attempt.canContinue();
+    _schedule.finish(success,System.nanoTime());
+    if (expected==null)
+    {
+      if (success&&attempt.outcome==HomeAssistantMqttExport.Outcome.PUBLISHED&&identity!=null)
+      {
+        _verified=new VerifiedImport(selected,identity[0],identity[1],attempt.target);
+        _autoMessage="Ready — repeats selected import scope.";
+      }
+      else
+      {
+        _verified=null;
+        _autoMessage=error!=null?error:"Complete a manual MQTT export first.";
+      }
+    }
+    else if (!success||!expected.targetStillValid())
+    {
+      _verified=null;
+      _schedule.stop();
+      _autoMessage=error!=null?error:"MQTT export failed or settings changed; verify manually.";
+    }
+    else if (!_schedule.isArmed())
+      _autoMessage="Automatic import stopped.";
+    lockImportControls();
   }
 
   private MemoryAccess buildMemoryAccess(LotroProcess selected)
@@ -257,21 +501,8 @@ public class ClientImportDialogController extends DefaultDialogController implem
     }
     // Update results display
     _displayCtrl.updateUi(data);
-    // Start button
-    boolean enabled=getStartButtonState(data);
-    _startButton.setEnabled(enabled);
-    _configCtrl.setUiState(enabled);
-    _selectionCtrl.setEnabled(enabled);
-  }
-
-  private static boolean getStartButtonState(ImportStatusData data)
-  {
-    ImportStatus importStatus=data.getImportStatus();
-    if (importStatus==ImportStatus.RUNNING)
-    {
-      return false;
-    }
-    return true;
+    // Keep controls locked until both extraction and export have finished.
+    refreshControls();
   }
 
   /**
@@ -280,6 +511,16 @@ public class ClientImportDialogController extends DefaultDialogController implem
   @Override
   public synchronized void dispose()
   {
+    _disposed=true;
+    _schedule.stop();
+    _verified=null;
+    if (_autoTimer!=null)
+    {
+      _autoTimer.stop();
+      _autoTimer=null;
+    }
+    _autoControls=null;
+    _mqttSettingsButton=null;
     _startButton=null;
     _mqttStatus=null;
     if (_displayCtrl!=null)

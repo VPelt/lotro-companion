@@ -4,6 +4,7 @@ import java.awt.FlowLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.util.List;
+import java.util.Collections;
 
 import javax.swing.JButton;
 import javax.swing.JPanel;
@@ -40,7 +41,9 @@ public class ImportCharacterSelectionController extends AbstractPanelController
   // Services
   private LotroProcessesManager _processesMgr;
   // Refresh management
-  private Thread _refreshThread;
+  private boolean _enabled=true;
+  private boolean _refreshing;
+  private boolean _disposed;
 
   /**
    * Constructor.
@@ -76,7 +79,7 @@ public class ImportCharacterSelectionController extends AbstractPanelController
       @Override
       public void itemSelected(LotroProcess process)
       {
-        _startButton.setEnabled((process!=null));
+        refreshControls();
       }
     });
 
@@ -109,9 +112,7 @@ public class ImportCharacterSelectionController extends AbstractPanelController
         _processComboBoxCtrl.selectItem(_processComboBoxCtrl.getItems().get(0));
       }
     }
-    LotroProcess process=_processComboBoxCtrl.getSelectedItem();
-    boolean enabled=(process!=null);
-    _startButton.setEnabled(enabled);
+    refreshControls();
   }
 
   /**
@@ -120,80 +121,62 @@ public class ImportCharacterSelectionController extends AbstractPanelController
    */
   public LotroProcess getSelectedProcess()
   {
-    return _processComboBoxCtrl.getSelectedItem();
+    return _processComboBoxCtrl!=null?_processComboBoxCtrl.getSelectedItem():null;
+  }
+
+  /** True only when the process list is stable and enabled for manual import. */
+  public boolean isReady()
+  {
+    return _enabled&&!_refreshing&&!_disposed&&getSelectedProcess()!=null;
   }
 
   private void refresh()
   {
-    lockRefresh(true);
-    Runnable r=new Runnable()
-    {
-      @Override
-      public void run()
+    if (_refreshing||!_enabled||_disposed) return;
+    _refreshing=true;
+    refreshControls();
+    final LotroProcessesManager manager=_processesMgr;
+    Thread thread=new Thread(() -> {
+      List<LotroProcess> result;
+      try
       {
-        updateThread();
+        result=manager.fetchDetailedProcesses();
       }
-    };
-    _refreshThread=new Thread(r,"Process selector update thread");
-    _refreshThread.start();
-  }
-
-  private void updateThread()
-  {
-    try
-    {
-      List<LotroProcess> processes=_processesMgr.fetchDetailedProcesses();
-      updateUi(processes);
-    }
-    catch(Exception e)
-    {
-      updateUi(null);
-    }
-    _refreshThread=null;
-  }
-
-  private void updateUi(List<LotroProcess> processes)
-  {
-    Runnable r=new Runnable()
-    {
-      @Override
-      public void run()
+      catch(Exception e)
       {
-        setEnabled(true);
+        result=Collections.emptyList();
+      }
+      final List<LotroProcess> processes=result!=null?result:Collections.emptyList();
+      SwingUtilities.invokeLater(() -> {
+        if (_disposed) return;
         updateProcessComboBox(processes);
-      }
-    };
-    SwingUtilities.invokeLater(r);
+        _refreshing=false;
+        refreshControls();
+      });
+    },"Process selector update thread");
+    thread.setDaemon(true);
+    thread.start();
   }
 
-  private void lockRefresh(boolean lock)
-  {
-    if (_startButton!=null)
-    {
-      _startButton.setEnabled(!lock);
-    }
-    setEnabled(!lock);
-  }
-
-  /**
-   * Enable/disable the managed UI.
-   * @param enabled State to set.
-   */
+  /** Preserve the parent lock even if a refresh or selection event arrives. */
   public void setEnabled(boolean enabled)
   {
-    if (_refreshButton!=null)
-    {
-      _refreshButton.setEnabled(enabled);
-    }
-    if (_processComboBoxCtrl!=null)
-    {
-      _processComboBoxCtrl.getComboBox().setEnabled(enabled);
-    }
+    _enabled=enabled;
+    refreshControls();
+  }
+
+  private void refreshControls()
+  {
+    boolean enabled=_enabled&&!_refreshing&&!_disposed;
+    if (_refreshButton!=null) _refreshButton.setEnabled(enabled);
+    if (_processComboBoxCtrl!=null) _processComboBoxCtrl.getComboBox().setEnabled(enabled);
+    if (_startButton!=null) _startButton.setEnabled(isReady());
   }
 
   @Override
   public void dispose()
   {
+    _disposed=true;
     super.dispose();
     _processesMgr=null;
     // Controllers
@@ -205,7 +188,6 @@ public class ImportCharacterSelectionController extends AbstractPanelController
     // UI
     _startButton=null;
     _refreshButton=null;
-    // Refresh
-    _refreshThread=null;
+
   }
 }

@@ -25,6 +25,8 @@ import delta.games.lotro.memory.extraction.session.ImportConfiguration;
 public class ImportConfigurationPanelController implements Disposable
 {
   private JPanel _panel;
+  private JButton _checkAllButton;
+  private JButton _uncheckAllButton;
   private Map<ExtractableElement,CheckboxController> _gadgets;
 
   /**
@@ -85,7 +87,8 @@ public class ImportConfigurationPanelController implements Disposable
 
   private JPanel buildButtonsPanel()
   {
-    JButton checkAll=GuiFactory.buildButton("Check all"); // I18n
+    JButton checkAll=GuiFactory.buildButton("Check all");
+    _checkAllButton=checkAll; // I18n
     ActionListener alCheckAll=new ActionListener()
     {
       @Override
@@ -95,7 +98,8 @@ public class ImportConfigurationPanelController implements Disposable
       }
     };
     checkAll.addActionListener(alCheckAll);
-    JButton uncheckAll=GuiFactory.buildButton("Uncheck all"); // I18n
+    JButton uncheckAll=GuiFactory.buildButton("Uncheck all");
+    _uncheckAllButton=uncheckAll; // I18n
     ActionListener alUncheckAll=new ActionListener()
     {
       @Override
@@ -155,6 +159,8 @@ public class ImportConfigurationPanelController implements Disposable
    */
   public void setUiState(boolean enabled)
   {
+    if (_checkAllButton!=null) _checkAllButton.setEnabled(enabled);
+    if (_uncheckAllButton!=null) _uncheckAllButton.setEnabled(enabled);
     for(CheckboxController checkbox : _gadgets.values())
     {
       checkbox.setState(enabled);

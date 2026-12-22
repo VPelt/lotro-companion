@@ -95,9 +95,43 @@ topic is independently valid, and the next successful import can refresh it.
 5. Turn off the broker, confirm that the normal import still completes.
 6. Disable automatic export in the settings window.
 
-No new HA entities, automatic game polling or continuous broker connection
-are included. The test/last-export status is session-local. Periodic refresh
-remains a separate feature, after the manual import-to-MQTT path works.
+## Optional periodic synchronization
+
+After the first successful manual import **and** MQTT publication, the import
+window offers a session-local automatic import control:
+
+- Select 5, 10, 15, 30 or 60 minutes (default 10) and click **Start automatic**.
+- The timer repeats the selected import scope, using the existing Companion
+  process discovery and importer. Select the import groups you want before
+  starting; the process and scope controls are locked while automatic mode runs.
+- The next interval starts when extraction and MQTT publication have completed,
+  not when the previous run started. A monotonic countdown is displayed.
+  Imports cannot overlap, even if a dialog is closed and reopened.
+- **Stop automatic** prevents future runs; an already-running import can
+  finish. Closing/hiding the import window or opening its MQTT settings also
+  stops automatic mode. It is not automatically re-enabled on application startup.
+- Before a repeat import, the existing process discovery must find exactly one
+  process matching the manually verified selection and its display label.
+  If that verification fails, the mode pauses rather than choosing another process.
+- The imported character/world and enabled MQTT broker/user are checked against
+  the manually verified target before publication. A changed identity receives
+  no MQTT publication (the regular Companion importer may already have updated
+  its local character data). Import failure, MQTT failure, missing credentials or
+  a changed target pauses automatic mode; verify again with a manual import.
+- If no freshly written XML snapshots are available, the previous retained
+  state is preserved. No MQTT connection is needed for an unchanged snapshot;
+  connectivity is checked on the next actual publication.
+
+The actual process identity comparison depends on the installed Companion
+memory-library implementation of process equality/display. The scheduler fails
+closed if it cannot verify that identity; verify against the real Windows
+client before relying on repeat imports. A live test should exercise two
+automatic cycles, Stop, changing/restarting the game client, and a broker
+failure on a changed snapshot.
+
+No new HA entities or continuous broker connection are created. The timer and
+last-export status are session-local. No new game-memory extraction method
+has been added.
 
 ## Settings tests
 
@@ -108,3 +142,11 @@ credential scoping and non-persistence without a broker.
 The Swing panel has been checked in a headless Java layout preview with
 synthetic character data; the real Windows look-and-feel, complete Companion
 build, authentication and publish permissions still require local verification.
+
+The scheduler and target-pinning self-tests are
+`PeriodicImportScheduleSelfTest` and `PeriodicTargetSelfTest`. They cover explicit
+arming, non-overlap, delay after completion, stop after current run, pausing
+on failure, and refusing a changed target before publication. The changed
+Java sources were checked with Java 8 source/target settings against local API
+test doubles, and the control panel was rendered headlessly. The complete
+Companion dependency build and actual LOTRO/MQTT cycles are still unverified.
