@@ -30,8 +30,12 @@ finds one distribution with `lib/` and `data/` up to two directory levels deep.
 
 Runtime files, game data, character data and preferences are ignored by Git.
 The source helper preserves the library/resource order declared in
-`launcher.xml` when present. Without that file it discovers JAR/ZIP
-dependencies in `lib/`, refusing ambiguous versions of the same dependency.
+`launcher.xml` when present. Some official ZIP releases contain stale entries
+(e.g. removed pcap4j libraries). If referenced files are absent, it reports
+all missing entries, retains the existing classpath entries and discovers the
+actual JAR/ZIP dependencies in `lib/`. Without launcher.xml it also discovers
+the actual dependencies. Discovery refuses ambiguous dependency versions.
+Missing required dependencies can still cause compilation or runtime errors.
 The original Companion application JAR is excluded; compiled patches are
 rejected to avoid silently using old application code.
 

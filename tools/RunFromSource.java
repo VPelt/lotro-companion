@@ -199,7 +199,10 @@ public class RunFromSource {
   private static List<Path> readLibraries(Path install) throws Exception {
     if(Files.isRegularFile(install.resolve("launcher.xml"))) return readLauncher(install);
     System.out.println("No launcher.xml; discovering dependencies in "+install.resolve("lib"));
-    Path lib=install.resolve("lib").toRealPath();
+    return discoverLibraries(install,install.resolve("lib").toRealPath());
+  }
+
+  private static List<Path> discoverLibraries(Path install, Path lib) throws Exception {
     if(!lib.startsWith(install)) throw new IOException("Library directory outside the runtime.");
     List<Path> paths=new ArrayList<>();
     Path patches=lib.resolve("patches");
@@ -274,11 +277,16 @@ public class RunFromSource {
     var nodes=root.getElementsByTagName("classpathEntry");
     List<Path> paths=new ArrayList<>();
     int excluded=0;
+    List<String> missing=new ArrayList<>();
     for(int i=0;i<nodes.getLength();i++) {
       String name=((Element)nodes.item(i)).getAttribute("path");
       if(name.isBlank()) throw new IOException("Empty launcher classpath entry.");
-      Path candidate=lib.resolve(name);
-      if("patches".equals(name) && !Files.exists(candidate)) continue;
+      Path candidate=lib.resolve(name).normalize();
+      if(!candidate.startsWith(install)) throw new IOException("Launcher classpath is outside the runtime: "+name);
+      if(Files.notExists(candidate)) {
+        if(!"patches".equals(name)) missing.add(name);
+        continue;
+      }
       Path p=candidate.toRealPath();
       if(!p.startsWith(install)) throw new IOException("Launcher classpath is outside the installation: "+name);
       if(Files.isDirectory(p)) {
@@ -289,7 +297,18 @@ public class RunFromSource {
       }
       if(!paths.contains(p)) paths.add(p);
     }
-    if(excluded>1 || paths.isEmpty()) throw new IOException("Ambiguous application JARs or no runtime dependencies in launcher.xml.");
+    if(excluded>1) throw new IOException("Ambiguous application JARs in launcher.xml.");
+    if(!missing.isEmpty()) {
+      // Some official ZIP distributions retain legacy classpath entries for
+      // dependencies removed by upstream (e.g. pcap4j). Use the actual archive
+      // contents, while preserving the order of present launcher entries.
+      System.err.println("WARNING: launcher.xml references files absent from the distribution: "+String.join(", ",missing));
+      System.err.println("Discovering available libraries/resources in "+lib+"; stale entries will not be added.");
+      List<Path> discovered=discoverLibraries(install,lib);
+      for(Path p:discovered) if(!paths.contains(p)) paths.add(p);
+      System.err.println("If a required dependency is genuinely absent, the full source build can still fail.");
+    }
+    if(paths.isEmpty()) throw new IOException("No runtime dependencies in launcher.xml.");
     return paths;
   }
 
