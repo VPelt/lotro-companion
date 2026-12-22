@@ -17,6 +17,10 @@ public final class PeriodicTargetSelfTest {
       check(verified.equals(HomeAssistantMqttExport.currentTarget("example","world")),"case-insensitive identity");
       check(HomeAssistantMqttExport.currentTarget("Other","World")==null,"other character");
       check(HomeAssistantMqttExport.currentTarget("Example","Other")==null,"other world");
+      new MqttSettings(true,"ssl://example.invalid:8883","","Example","World",true).save();
+      check(!verified.equals(HomeAssistantMqttExport.currentTarget("Example","World")),"scope change invalidates anchor");
+      check(HomeAssistantMqttExport.afterImport("Example","World",0,verified).outcome==HomeAssistantMqttExport.Outcome.SKIPPED,
+          "extra scope requires a new manual verification");
       new MqttSettings(true,"ssl://changed.invalid:8883","","Example","World").save();
       check(!verified.equals(HomeAssistantMqttExport.currentTarget("Example","World")),"broker change invalidates anchor");
       HomeAssistantMqttExport.Attempt changed=HomeAssistantMqttExport.afterImport("Example","World",0,verified);

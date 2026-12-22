@@ -48,7 +48,13 @@ public final class MqttSettingsDialog {
       @Override public void windowClosed(WindowEvent e) { panel.password.setText(""); }
     });
     dialog.pack();
-    dialog.setMinimumSize(dialog.getSize());
+    // Keep the action buttons visible on smaller laptop screens.
+    java.awt.GraphicsConfiguration screen=dialog.getGraphicsConfiguration();
+    java.awt.Rectangle usable=screen.getBounds();
+    Insets insets=java.awt.Toolkit.getDefaultToolkit().getScreenInsets(screen);
+    int availableHeight=usable.height-insets.top-insets.bottom-24;
+    dialog.setSize(dialog.getWidth(),Math.min(dialog.getHeight(),availableHeight));
+    dialog.setMinimumSize(new java.awt.Dimension(Math.min(dialog.getWidth(),500),Math.min(dialog.getHeight(),420)));
     dialog.setLocationRelativeTo(owner);
     dialog.setVisible(true);
   }
@@ -57,6 +63,8 @@ public final class MqttSettingsDialog {
     private static final long serialVersionUID=1L;
     private final JDialog dialog;
     private final JCheckBox enabled=new JCheckBox("Automatically export after a successful import");
+    private final JCheckBox extended=new JCheckBox("Include extra character data");
+    private final JTextArea scopeHint=hintArea();
     private final JTextField broker=new JTextField(28);
     private final JTextField username=new JTextField(24);
     private final JPasswordField password=new JPasswordField(24);
@@ -68,6 +76,7 @@ public final class MqttSettingsDialog {
     private final JTextArea credentialHint=hintArea();
     private final JTextArea testStatus=statusArea("Not tested");
     private final JTextArea exportStatus=statusArea("");
+    private final JButton details=new JButton("Details…");
     private final JButton test=new JButton("Test connection");
     private final JButton save=new JButton("Save");
     private final JButton cancel=new JButton("Cancel");
@@ -86,6 +95,9 @@ public final class MqttSettingsDialog {
       add(top,BorderLayout.NORTH);
 
       enabled.setSelected(settings.enabled);
+      extended.setSelected(settings.extended);
+      extended.setToolTipText("Include character wallet, skills, titles, emotes, travel destinations and birds. No account data.");
+      scopeHint.setText("Wallet, skills, titles, emotes, travel destinations and birds. Only newly imported files.");
       broker.setText(settings.broker);
       username.setText(settings.username);
       character.setText(settings.character);
@@ -132,20 +144,29 @@ public final class MqttSettingsDialog {
       row(target,1,"Character",character);
       row(target,2,"World",world);
       row(target,3,"MQTT topic prefix",topic);
+      row(target,4,"Export scope",extended);
+      row(target,5,"",scopeHint);
       content.add(target);
       content.add(Box.createVerticalStrut(10));
       JPanel status=section("Status");
       row(status,0,"Connection test",testStatus);
-      row(status,1,"Export status",exportStatus);
+      JPanel exportRow=new JPanel(new BorderLayout(8,0));
+      exportRow.add(exportStatus,BorderLayout.CENTER);
+      exportRow.add(details,BorderLayout.EAST);
+      row(status,1,"Export status",exportRow);
       content.add(status);
-      add(content,BorderLayout.CENTER);
+      JScrollPane scroll=new JScrollPane(content,ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+          ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+      scroll.setBorder(BorderFactory.createEmptyBorder());
+      scroll.getVerticalScrollBar().setUnitIncrement(16);
+      add(scroll,BorderLayout.CENTER);
 
       JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT,8,0));
       actions.add(test);
       actions.add(cancel);
       actions.add(save);
       add(actions,BorderLayout.SOUTH);
-      inputs.addAll(Arrays.asList(enabled,broker,username,password,choices,character,world,forget));
+      inputs.addAll(Arrays.asList(enabled,extended,broker,username,password,choices,character,world,forget));
 
       DocumentListener changed=new DocumentListener() {
         public void insertUpdate(DocumentEvent e) { updateInputs(); }
@@ -155,6 +176,7 @@ public final class MqttSettingsDialog {
       for(JTextField field:Arrays.asList(broker,username,password,character,world))
         field.getDocument().addDocumentListener(changed);
       enabled.addActionListener(e->updateInputs());
+      extended.addActionListener(e->updateInputs());
       forget.setToolTipText("Clear entered and remembered session password; environment variable is unchanged.");
       forget.addActionListener(e->{
         MqttSessionCredentials.forget();
@@ -162,6 +184,14 @@ public final class MqttSettingsDialog {
         updateInputs();
       });
       test.addActionListener(e->testConnection());
+      details.addActionListener(e->{
+        JTextArea statusText=new JTextArea(HomeAssistantMqttExport.getLastResult(),12,45);
+        statusText.setLineWrap(true);
+        statusText.setWrapStyleWord(true);
+        statusText.setEditable(false);
+        statusText.setCaretPosition(0);
+        JOptionPane.showMessageDialog(dialog,new JScrollPane(statusText),"Last MQTT export",JOptionPane.INFORMATION_MESSAGE);
+      });
       save.addActionListener(e->saveSettings());
       cancel.addActionListener(e->dialog.dispose());
       updateInputs();
@@ -170,9 +200,8 @@ public final class MqttSettingsDialog {
     }
 
     private void refreshExportStatus() {
-      String value=HomeAssistantMqttExport.getLastResult();
-      exportStatus.setText(value);
-      exportStatus.setToolTipText(value);
+      exportStatus.setText(HomeAssistantMqttExport.getSummary());
+      exportStatus.setToolTipText(HomeAssistantMqttExport.getStatusTooltip());
     }
 
     private JPanel credentialsPanel() {
@@ -183,7 +212,7 @@ public final class MqttSettingsDialog {
     }
 
     private MqttSettings current() {
-      return new MqttSettings(enabled.isSelected(),broker.getText(),username.getText(),character.getText(),world.getText());
+      return new MqttSettings(enabled.isSelected(),broker.getText(),username.getText(),character.getText(),world.getText(),extended.isSelected());
     }
 
     private void updateInputs() {
@@ -264,6 +293,7 @@ public final class MqttSettingsDialog {
     private void setBusy(boolean busy) {
       for(JComponent component:inputs) component.setEnabled(!busy);
       test.setEnabled(!busy);
+      details.setEnabled(!busy);
       save.setEnabled(!busy);
       cancel.setEnabled(!busy);
       dialog.setDefaultCloseOperation(busy?WindowConstants.DO_NOTHING_ON_CLOSE:WindowConstants.DISPOSE_ON_CLOSE);

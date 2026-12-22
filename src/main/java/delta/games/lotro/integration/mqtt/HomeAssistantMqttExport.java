@@ -33,7 +33,9 @@ public final class HomeAssistantMqttExport {
   /** Non-secret identity of the verified MQTT target. Intentionally not logged. */
   public static final class PeriodicTarget {
     private final String broker,username,character,world;
+    private final boolean extended;
     private PeriodicTarget(MqttSettings settings) {
+      extended=settings.extended;
       broker=settings.broker;
       username=settings.username;
       character=settings.character.toLowerCase(Locale.ROOT);
@@ -43,9 +45,9 @@ public final class HomeAssistantMqttExport {
       if(!(other instanceof PeriodicTarget)) return false;
       PeriodicTarget target=(PeriodicTarget)other;
       return broker.equals(target.broker)&&username.equals(target.username)&&
-          character.equals(target.character)&&world.equals(target.world);
+          character.equals(target.character)&&world.equals(target.world)&&extended==target.extended;
     }
-    @Override public int hashCode() { return Objects.hash(broker,username,character,world); }
+    @Override public int hashCode() { return Objects.hash(broker,username,character,world,extended); }
   }
 
   public static final class Attempt {
@@ -77,6 +79,17 @@ public final class HomeAssistantMqttExport {
   /** Snapshot of the last attempt; a short-lived connection is not a permanent online status. */
   public static String getLastResult() { return lastResult.details; }
   public static String getSummary() { return lastResult.summary; }
+  public static String getStatusTooltip() {
+    return "<html>"+getLastResult().replace("&","&amp;").replace("<","&lt;")
+        .replace(">","&gt;").replace("\n","<br>")+"</html>";
+  }
+
+  private static String formatGroupStatus(Map<String,String> groups) {
+    StringBuilder text=new StringBuilder();
+    for(Map.Entry<String,String> group:groups.entrySet())
+      text.append("\n").append(group.getKey()).append(": ").append(group.getValue());
+    return text.toString();
+  }
 
   private static void report(String summary,String text) {
     lastResult=new ExportResult(summary,TIME.format(Instant.now())+" — "+text);
@@ -94,6 +107,7 @@ public final class HomeAssistantMqttExport {
   /** Periodic calls must still match the configuration verified by a manual publication. */
   public static synchronized Attempt afterImport(String character,String world,long startedAt,PeriodicTarget expected) {
     int[] published={0};
+    Map<String,String> groupStatus=new LinkedHashMap<>();
     char[] password=new char[0];
     try {
       MqttSettings config=MqttSettings.load();
@@ -118,23 +132,35 @@ public final class HomeAssistantMqttExport {
 
       Path root=toon.getRootDir().toPath().toRealPath();
       Map<String,byte[]> payloads=new LinkedHashMap<>();
-      for(int i=0;i<CompanionSnapshot.GROUPS.length;i++) {
-        String group=CompanionSnapshot.GROUPS[i];
-        Path file=root.resolve(CompanionSnapshot.FILES[i]);
+      int baseCount=CompanionSnapshot.GROUPS.length;
+      int total=baseCount+(config.extended?CompanionSnapshot.EXTRA_GROUPS.length:0);
+      for(int i=0;i<total;i++) {
+        String group=i<baseCount?CompanionSnapshot.GROUPS[i]:CompanionSnapshot.EXTRA_GROUPS[i-baseCount];
+        String filename=i<baseCount?CompanionSnapshot.FILES[i]:CompanionSnapshot.EXTRA_FILES[i-baseCount];
+        Path file=root.resolve(filename);
         try {
-          if(!Files.isRegularFile(file)||!file.toRealPath().getParent().equals(root)) continue;
+          if(!Files.isRegularFile(file)||!file.toRealPath().getParent().equals(root)) {
+            groupStatus.put(group,"missing or not local");
+            continue;
+          }
           FileTime modified=Files.getLastModifiedTime(file);
-          if(modified.toMillis()<startedAt) continue;
+          if(modified.toMillis()<startedAt) {
+            groupStatus.put(group,"not freshly imported");
+            continue;
+          }
           byte[] xml=readBounded(file);
           if(!modified.equals(Files.getLastModifiedTime(file))) throw new IllegalStateException("File changed during read");
           String date=modified.toInstant().atZone(ZoneId.systemDefault()).toLocalDate().toString();
           payloads.put(config.topicRoot()+group,CompanionSnapshot.convert(group,xml,config.character,date));
+          groupStatus.put(group,"ready");
         } catch(Exception e) {
+          groupStatus.put(group,"invalid or over limit");
           LOG.warning("MQTT export skipped invalid "+group+" snapshot ("+e.getClass().getSimpleName()+")");
         }
       }
       if(payloads.isEmpty()) {
-        report("No changes","No freshly written snapshots; previous MQTT state kept.");
+        report(groupStatus.containsValue("invalid or over limit")?"No usable snapshots":"No changes",
+            "No usable freshly written snapshots; previous MQTT state kept."+formatGroupStatus(groupStatus));
         LOG.info("MQTT export: no freshly written snapshots");
         return new Attempt(Outcome.UNCHANGED,target);
       }
@@ -145,14 +171,23 @@ public final class HomeAssistantMqttExport {
       password=MqttSessionCredentials.resolve(config);
       report("Publishing…","Publishing "+payloads.size()+" snapshot(s).");
       MqttTransport.send(config,password,payloads,count->published[0]=count);
-      int skipped=CompanionSnapshot.GROUPS.length-published[0];
-      report(published[0]+"/"+CompanionSnapshot.GROUPS.length+" published","Published "+published[0]+"/"+CompanionSnapshot.GROUPS.length+
-          " snapshot(s)"+(skipped>0?"; "+skipped+" unchanged/skipped.":"."));
+      int skipped=total-published[0];
+      groupStatus.replaceAll((group,status)->"ready".equals(status)?"published":status);
+      report(published[0]+"/"+total+" published","Published "+published[0]+"/"+total+
+          " snapshot(s)"+(skipped>0?"; "+skipped+" unchanged/skipped.":".")+formatGroupStatus(groupStatus));
       LOG.info("MQTT export: "+published[0]+" snapshot(s) published");
       return new Attempt(Outcome.PUBLISHED,target);
     } catch(Exception e) {
       // Do not log broker credentials, exception text or character data.
-      report("Export failed","Export failed"+(published[0]>0?" after "+published[0]+" snapshot(s)":"")+". "+MqttTransport.describe(e));
+      int remaining=published[0];
+      for(Map.Entry<String,String> entry:groupStatus.entrySet()) {
+        if("ready".equals(entry.getValue())) {
+          entry.setValue(remaining>0?"published":"not confirmed published");
+          remaining--;
+        }
+      }
+      report("Export failed","Export failed"+(published[0]>0?" after "+published[0]+" snapshot(s)":"")+". "+
+          MqttTransport.describe(e)+formatGroupStatus(groupStatus));
       LOG.warning("MQTT export failed ("+e.getClass().getSimpleName()+"); normal import is unaffected");
       return failed(Outcome.FAILED);
     } finally { Arrays.fill(password,'\0'); }

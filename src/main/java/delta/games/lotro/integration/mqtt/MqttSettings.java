@@ -13,11 +13,16 @@ import java.util.Properties;
 
 /** Non-secret, local settings shared by the dialog and exporter. */
 final class MqttSettings {
-  final boolean enabled;
+  final boolean enabled, extended;
   final String broker, username, character, world;
 
   MqttSettings(boolean enabled, String broker, String username, String character, String world) {
+    this(enabled,broker,username,character,world,false);
+  }
+
+  MqttSettings(boolean enabled, String broker, String username, String character, String world, boolean extended) {
     this.enabled=enabled;
+    this.extended=extended;
     this.broker=clean(broker);
     this.username=clean(username);
     this.character=clean(character);
@@ -38,7 +43,8 @@ final class MqttSettings {
       try(InputStream in=Files.newInputStream(path)) { p.load(in); }
     }
     return new MqttSettings("true".equalsIgnoreCase(p.getProperty("enabled")),p.getProperty("broker"),
-        p.getProperty("username"),p.getProperty("character"),p.getProperty("world"));
+        p.getProperty("username"),p.getProperty("character"),p.getProperty("world"),
+        "true".equalsIgnoreCase(p.getProperty("extended")));
   }
 
   void validateConnection() {
@@ -70,6 +76,7 @@ final class MqttSettings {
     else if(!broker.isEmpty()) validateConnection();
     Properties p=new Properties();
     p.setProperty("enabled",Boolean.toString(enabled));
+    p.setProperty("extended",Boolean.toString(extended));
     p.setProperty("broker",broker);
     if(!username.isEmpty()) p.setProperty("username",username);
     p.setProperty("character",character);

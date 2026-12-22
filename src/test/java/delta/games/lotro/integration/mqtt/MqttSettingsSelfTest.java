@@ -12,12 +12,18 @@ public final class MqttSettingsSelfTest {
     Path path=dir.resolve("mqtt.properties");
     try {
       check(!MqttSettings.load(path).enabled,"missing file must disable export");
+      check(!MqttSettings.load(path).extended,"extra data requires opt-in");
+      Files.write(path,"enabled=true\nbroker=tcp://host:1883\ncharacter=Example\nworld=World\n".getBytes(StandardCharsets.ISO_8859_1));
+      check(!MqttSettings.load(path).extended,"old configurations keep base scope");
+      new MqttSettings(true,"tcp://host:1883","","Example","World",true).save(path);
+      check(MqttSettings.load(path).extended,"extended scope roundtrip");
       MqttSettings disabled=new MqttSettings(false,"","","","");
       disabled.save(path);
       check(!MqttSettings.load(path).enabled,"disabled settings roundtrip");
       MqttSettings settings=new MqttSettings(true,"ssl://example.invalid:8883","local-test","TestToon","TestWorld");
       settings.save(path);
       MqttSettings loaded=MqttSettings.load(path);
+      check(!loaded.extended,"base scope roundtrip");
       check(loaded.enabled&&loaded.broker.equals(settings.broker)&&loaded.username.equals(settings.username),"connection settings roundtrip");
       check(loaded.character.equals(settings.character)&&loaded.world.equals(settings.world),"character settings roundtrip");
       check("lotro/character_testtoon/companion/".equals(loaded.topicRoot()),"existing HA topic contract");

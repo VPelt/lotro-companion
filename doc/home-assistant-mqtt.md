@@ -31,8 +31,9 @@ enable automatic export when ready.
 fields. It runs on a background worker; no topics are published or changed.
 A successful test verifies broker authentication, not publish permission.
 The separate export status records the last attempt in the running process,
-including how many of the five snapshots were actually published or skipped.
-The import window shows a compact summary and a detailed tooltip.
+including how many selected snapshots were actually published or skipped.
+The import window shows a compact summary and a per-group tooltip; the settings
+window also has a **Details…** button. Broker connection tests never publish.
 
 For an authenticated broker, type a password in the dialog and save it for this
 application session, or supply `LOTRO_MQTT_PASSWORD` in the process environment.
@@ -52,6 +53,7 @@ The same settings can still be managed manually at
     username=YOUR_MQTT_USERNAME
     character=YOUR_CHARACTER
     world=YOUR_EXACT_WORLD_NAME
+    extended=false
 
 Omit username for a broker explicitly configured for anonymous access.
 With no file or with `enabled=false`, nothing is exported. Only the matching
@@ -70,10 +72,65 @@ XML files were freshly written during that import are published to:
 | virtues | Virtue ranks and XP, not active slots |
 
 Each topic uses QoS 1, retained JSON, matching the existing Home Assistant
-v1 contract. Only the known five character files are read; account,
-inventory, wallet and manual helper values are untouched. The integration
-does not publish discovery messages; use the existing HA MQTT sensors
-and their existing topic definitions.
+v1 contract. The original five topics and payloads are unchanged. The integration
+does not publish discovery messages; use the existing HA MQTT sensors and
+their existing topic definitions.
+
+## Extended character data (opt-in)
+
+In **File → Home Assistant…**, select **Include extra character data** to
+enable six additional topic suffixes below the same character prefix.
+This is equivalent to `extended=true` in mqtt.properties. The default,
+including for existing settings files, is false. Changing the export scope
+requires another successful manual import before periodic mode can be armed.
+Select applicable groups in the normal Companion import dialog; the MQTT
+extension does not add extraction capabilities.
+
+| Topic suffix | Local character file | Snapshot data |
+| --- | --- | --- |
+| wallet | wallet.xml | Character-bound currency/item entries with quantity |
+| skills | skills.xml | Available skills (including collection-related skills when present) |
+| titles | titles.xml | Acquired titles |
+| emotes | emotes.xml | Available emotes |
+| travel_destinations | discoveredDestinations.xml | Discovered travel destinations |
+| birds | birds.xml | Known birds |
+
+All snapshots have the same common v1 fields as the original topics, including
+source, character, snapshot_date, sha256, schema_version and count. The additional
+fields are:
+
+- Wallet: `scope: "character"`, `items: [{id, name, quantity}]`,
+  `source_timestamp_raw` (the optional original XML status time, no unit conversion),
+  and `unlisted_amounts_known: false`. IDs are eight-character uppercase hex or
+  null for an entry without a game ID; names may be null. Quantity zero is
+  preserved. Count is the number of entries, not a sum of unrelated currencies.
+- Skills, emotes and birds: `known_ids`; titles: `acquired_ids`;
+  travel destinations: `discovered_ids`. These lists contain sorted uppercase
+  hex IDs. Skills/emotes require explicit `available="true"`, as written by
+  Companion. The other three writers only emit acquired/discovered/known records.
+  Every list has `total_records` and `unlisted_status_known: false`: an ID not
+  present is not evidence that the game reward is not owned.
+- When names exist in the source XML, an optional `names` object maps IDs
+  to names. `names_included: true` means this object is included in full (it may
+  be empty); false means it was omitted wholesale to keep the complete ID list
+  within the existing 16 KiB limit. No identifier or wallet entry is silently
+  truncated; an oversized required payload is skipped.
+
+These groups are separate from Home Assistant's existing five MQTT sensors,
+and will require new sensor definitions in a later integration step.
+The character wallet is **not** the account/server shared wallet or an account-wide
+LOTRO Points balance. Account directories, bags, equipped items, inventory and
+manual helper values remain untouched. Unlocked skills do not prove equipment
+ownership; mounts, instruments, travel skills and cosmetic collections can be
+resolved against their actual skill IDs in a later catalog integration, not
+inferred from English names. Stable-master discovery is not a travel-skill unlock.
+No asset files or local icon paths are published.
+
+The extra topics follow the same freshness, QoS and retained-state rules.
+Disabling the extra export stops future publications; previously retained values
+are not deleted automatically. Missing or invalid input leaves previous state
+intact. Verify the source date/health before claiming a current zero or unknown
+reward. No action workflow is needed.
 
 Freshness is based on the file modification time and normal import FINISHED
 status. Unchanged, missing, oversized or malformed files are skipped instead
@@ -91,6 +148,9 @@ topic is independently valid, and the next successful import can refresh it.
    enter the password or use the environment, test the connection and save.
 2. Run the normal local-client import. Check the export status in the dialog or log.
 3. Check all five existing HA sensors for the new snapshot date/checksum.
+   If extended export is enabled, inspect the six additional topics separately,
+   comparing counts and known IDs with the freshly imported Companion data.
+   New topics require HA consumers; verify before showing their values on a dashboard.
 4. Verify a newly completed quest or a changed reputation value.
 5. Turn off the broker, confirm that the normal import still completes.
 6. Disable automatic export in the settings window.
@@ -113,7 +173,7 @@ window offers a session-local automatic import control:
 - Before a repeat import, the existing process discovery must find exactly one
   process matching the manually verified selection and its display label.
   If that verification fails, the mode pauses rather than choosing another process.
-- The imported character/world and enabled MQTT broker/user are checked against
+- The imported character/world, enabled MQTT broker/user and export scope are checked against
   the manually verified target before publication. A changed identity receives
   no MQTT publication (the regular Companion importer may already have updated
   its local character data). Import failure, MQTT failure, missing credentials or
@@ -150,3 +210,15 @@ on failure, and refusing a changed target before publication. The changed
 Java sources were checked with Java 8 source/target settings against local API
 test doubles, and the control panel was rendered headlessly. The complete
 Companion dependency build and actual LOTRO/MQTT cycles are still unverified.
+
+## Extended snapshot tests
+
+`ExtendedSnapshotSelfTest` uses small synthetic XML fixtures based on
+lotro-core's actual XML writers (WalletXMLWriter, SkillsStatusXMLWriter,
+TitlesStatusXMLWriter, EmotesStatusXMLWriter, DiscoveredDestinationsXMLWriter,
+BirdsStatusXMLWriter). It checks opt-in data conversion, exact IDs, explicit
+availability, zero quantities, duplicate/invalid records, secure XML parsing,
+and the complete-ID-list payload size policy. The settings and periodic target
+self-tests cover opt-in persistence, backwards-compatible defaults and rejection
+of a changed scope. Real import/export data and the six new retained topics
+still need acceptance testing with the Windows client and MQTT broker.

@@ -20,6 +20,8 @@ import org.w3c.dom.Node;
 final class CompanionSnapshot {
   static final String[] GROUPS = {"quests", "deeds", "reputation", "crafting", "virtues"};
   static final String[] FILES = {"questsStatus.xml", "deedsStatus.xml", "reputation.xml", "crafting.xml", "virtues.xml"};
+  static final String[] EXTRA_GROUPS = {"wallet", "skills", "titles", "emotes", "travel_destinations", "birds"};
+  static final String[] EXTRA_FILES = {"wallet.xml", "skills.xml", "titles.xml", "emotes.xml", "discoveredDestinations.xml", "birds.xml"};
   static final int MAX_XML_BYTES = 2 * 1024 * 1024;
   static final int MAX_JSON_BYTES = 16 * 1024;
 
@@ -59,9 +61,39 @@ final class CompanionSnapshot {
         expect(root, group);
         virtues(root, result);
         break;
+      case "wallet":
+        expect(root,"wallet");
+        wallet(root,result);
+        break;
+      case "skills":
+        expect(root,"skillsStatus");
+        identifiers(root,"skill","known_ids",true,result);
+        break;
+      case "titles":
+        expect(root,"titlesStatus");
+        identifiers(root,"title","acquired_ids",false,result);
+        break;
+      case "emotes":
+        expect(root,"emotesStatus");
+        identifiers(root,"emote","known_ids",true,result);
+        break;
+      case "travel_destinations":
+        expect(root,"discoveredDestinations");
+        identifiers(root,"destination","discovered_ids",false,result);
+        break;
+      case "birds":
+        expect(root,"birdsStatus");
+        identifiers(root,"bird","known_ids",false,result);
+        break;
       default: throw new IllegalArgumentException("Unknown group");
     }
     byte[] output = json(result).getBytes(StandardCharsets.UTF_8);
+    // Names are an optional convenience, never truncate the actual identifier set.
+    if (output.length > MAX_JSON_BYTES && result.containsKey("names")) {
+      result.remove("names");
+      result.put("names_included",false);
+      output=json(result).getBytes(StandardCharsets.UTF_8);
+    }
     if (output.length > MAX_JSON_BYTES) throw new IllegalArgumentException("Snapshot exceeds 16 KiB; no truncation");
     return output;
   }
@@ -159,6 +191,79 @@ final class CompanionSnapshot {
     out.put("count",virtues.size());
     out.put("virtues",virtues);
     out.put("active_slots_known",false);
+  }
+
+  /** Match the core XML writers, not assumptions about unlisted/unknown records. */
+  private static void identifiers(Element root,String tag,String field,boolean availability,Map<String,Object> out) {
+    onlyChildren(root,tag);
+    List<Element> records=children(root,tag);
+    List<String> known=new ArrayList<>();
+    Set<String> seen=new HashSet<>();
+    Map<String,Object> names=new LinkedHashMap<>();
+    for(Element e:records) {
+      String id=extraId(e,"id");
+      if("00000000".equals(id)) throw new IllegalArgumentException("Zero identifier");
+      unique(seen,id);
+      if(availability) {
+        String available=e.getAttribute("available");
+        if(e.hasAttribute("available") && !"true".equals(available) && !"false".equals(available))
+          throw new IllegalArgumentException("Invalid availability");
+        if(!"true".equals(available)) continue;
+      }
+      known.add(id);
+      String name=optionalText(e,"name");
+      if(name!=null) names.put(id,name);
+    }
+    Collections.sort(known);
+    Map<String,Object> sortedNames=object();
+    for(String id:known) if(names.containsKey(id)) sortedNames.put(id,names.get(id));
+    out.put("count",known.size());
+    out.put(field,known);
+    out.put("total_records",records.size());
+    out.put("unlisted_status_known",false);
+    out.put("names_included",true);
+    out.put("names",sortedNames);
+  }
+
+  private static void wallet(Element root,Map<String,Object> out) {
+    onlyChildren(root,"status","item");
+    List<Element> status=children(root,"status");
+    if(status.size()>1) throw new IllegalArgumentException("Duplicate wallet status");
+    Long timestamp=status.isEmpty()?null:optionalNumber(status.get(0),"time");
+    List<Object> items=new ArrayList<>();
+    Set<String> seen=new HashSet<>();
+    for(Element e:children(root,"item")) {
+      String id=e.hasAttribute("id")?extraId(e,"id"):null;
+      if("00000000".equals(id)) id=null;
+      String name=optionalText(e,"name");
+      if(id==null && name==null) throw new IllegalArgumentException("Unidentified wallet entry");
+      unique(seen,id==null?"(no id)":id);
+      items.add(object("id",id,"name",name,"quantity",number(e,"quantity")));
+    }
+    out.put("scope","character");
+    out.put("count",items.size());
+    out.put("items",items);
+    out.put("source_timestamp_raw",timestamp);
+    out.put("unlisted_amounts_known",false);
+  }
+
+  // Core writers use Java int IDs; accept both signed and unsigned 32-bit decimal.
+  private static String extraId(Element e,String key) {
+    long value=Long.parseLong(required(e,key));
+    if(value<Integer.MIN_VALUE||value>0xffffffffL) throw new IllegalArgumentException("Invalid identifier");
+    return String.format(Locale.ROOT,"%08X",value & 0xffffffffL);
+  }
+  private static String optionalText(Element e,String key) {
+    String value=e.getAttribute(key);
+    return value.isEmpty()?null:value;
+  }
+  private static void onlyChildren(Element root,String... tags) {
+    for(Node n=root.getFirstChild();n!=null;n=n.getNextSibling()) {
+      if(!(n instanceof Element)) continue;
+      boolean allowed=false;
+      for(String tag:tags) if(tag.equals(n.getNodeName())) allowed=true;
+      if(!allowed) throw new IllegalArgumentException("Unexpected record");
+    }
   }
 
   private static List<Element> children(Element parent,String tag) {

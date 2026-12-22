@@ -232,7 +232,7 @@ public class ClientImportDialogController extends DefaultDialogController implem
     if (_mqttStatus!=null)
     {
       _mqttStatus.setText(HomeAssistantMqttExport.getSummary());
-      _mqttStatus.setToolTipText(HomeAssistantMqttExport.getLastResult());
+      _mqttStatus.setToolTipText(HomeAssistantMqttExport.getStatusTooltip());
     }
   }
 
