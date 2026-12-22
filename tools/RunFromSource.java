@@ -28,17 +28,20 @@ public class RunFromSource {
 
   public static void main(String[] args) throws Exception {
     if(args.length==0 || Arrays.asList(args).contains("--help")) {
-      System.out.println("Usage: java tools/RunFromSource.java <installed-Companion-directory> [--build-only] [--paho <local-jar>]");
+      System.out.println("Usage: java tools/RunFromSource.java <installed-Companion-directory> [--build-only | --debug] [--paho <local-jar>]");
       System.out.println("Run from the root of your checkout with JDK 17+. Close the normal Companion before launching.");
       return;
     }
     boolean buildOnly=false;
+    boolean debug=false;
     Path providedPaho=null;
     for(int i=1;i<args.length;i++) {
       if("--build-only".equals(args[i])) buildOnly=true;
+      else if("--debug".equals(args[i])) debug=true;
       else if("--paho".equals(args[i]) && i+1<args.length) providedPaho=Paths.get(args[++i]).toRealPath();
       else throw new IllegalArgumentException("Unknown or incomplete option: "+args[i]);
     }
+    if(buildOnly && debug) throw new IllegalArgumentException("--build-only and --debug cannot be combined.");
     Path repo=Paths.get("").toRealPath();
     Path src=repo.resolve("src/main/java");
     Path resources=repo.resolve("src/main/resources");
@@ -63,7 +66,7 @@ public class RunFromSource {
         .sorted().collect(Collectors.toList());
     }
     Path classes=Files.createTempDirectory(build,"classes-");
-    List<String> options=new ArrayList<>(Arrays.asList("--release","8","-proc:none","-encoding","UTF-8","-classpath",cp,"-d",classes.toString()));
+    List<String> options=new ArrayList<>(Arrays.asList("--release","8","-g","-proc:none","-encoding","UTF-8","-classpath",cp,"-d",classes.toString()));
     sources.forEach(p->options.add(p.toString()));
     System.out.println("Compiling "+sources.size()+" Java source files against "+libs.size()+" libraries/resources.");
     int code=ToolProvider.getSystemJavaCompiler().run(null,System.out,System.err,options.toArray(new String[0]));
@@ -79,7 +82,9 @@ public class RunFromSource {
 
     Path java=Paths.get(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java");
     Path argfile=classes.resolveSibling(classes.getFileName()+".args");
-    Files.writeString(argfile,"-Xms256m\n-Xmx1024m\n-Duser.language=en\n-cp\n"+quote(join(runtime))+"\n"+MAIN+"\n",StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
+    // Enable JDWP only for the child application JVM, and only on loopback.
+    String debugOption=debug?"-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:5005\n":"";
+    Files.writeString(argfile,"-Xms256m\n-Xmx1024m\n-Duser.language=en\n"+debugOption+"-cp\n"+quote(join(runtime))+"\n"+MAIN+"\n",StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
     System.out.println("Starting freshly compiled Companion (not the installed application JAR).");
     System.out.println("Using existing data and preferences; do not run the stock Companion in parallel.");
     int exit=new ProcessBuilder(java.toString(),"@"+argfile).directory(install.toFile()).inheritIO().start().waitFor();

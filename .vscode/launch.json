@@ -1,0 +1,17 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "java",
+      "name": "Companion: Debug from source",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "preLaunchTask": "Companion: Build and wait for debugger",
+      "sourcePaths": [
+        "${workspaceFolder}/src/main/java"
+      ],
+      "timeout": 30000
+    }
+  ]
+}

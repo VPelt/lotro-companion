@@ -1,0 +1,124 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Companion: Build",
+      "type": "process",
+      "command": "java",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      },
+      "args": [
+        "tools/RunFromSource.java",
+        "${input:companionInstall}",
+        "--build-only"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": {
+        "owner": "companion-javac",
+        "source": "javac",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "^(.+\\.java):(\\d+): (error|warning): (.*)$",
+          "file": 1,
+          "line": 2,
+          "severity": 3,
+          "message": 4
+        }
+      },
+      "detail": "Compile the complete checked-out application against the installed Companion libraries."
+    },
+    {
+      "label": "Companion: Build and run",
+      "type": "process",
+      "command": "java",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      },
+      "args": [
+        "tools/RunFromSource.java",
+        "${input:companionInstall}"
+      ],
+      "problemMatcher": {
+        "owner": "companion-javac",
+        "source": "javac",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "^(.+\\.java):(\\d+): (error|warning): (.*)$",
+          "file": 1,
+          "line": 2,
+          "severity": 3,
+          "message": 4
+        }
+      },
+      "detail": "Compile and start the source version (close the normal Companion first)."
+    },
+    {
+      "label": "Companion: Build and wait for debugger",
+      "type": "process",
+      "command": "java",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      },
+      "args": [
+        "tools/RunFromSource.java",
+        "${input:companionInstall}",
+        "--debug"
+      ],
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "companion-javac",
+        "source": "javac",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "^(.+\\.java):(\\d+): (error|warning): (.*)$",
+          "file": 1,
+          "line": 2,
+          "severity": 3,
+          "message": 4
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^Compiling \\d+ Java source files.*$",
+          "endsPattern": "^Listening for transport dt_socket at address: .*$"
+        }
+      },
+      "detail": "Build, then launch the application with a local-only suspended JDWP listener."
+    }
+  ],
+  "inputs": [
+    {
+      "id": "companionInstall",
+      "type": "promptString",
+      "description": "Full path to the existing Companion installation (contains launcher.xml and data)",
+      "default": "C:\\Gaming\\LOTRO Companion"
+    }
+  ]
+}

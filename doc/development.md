@@ -53,6 +53,16 @@ back up character data before the first development run.
 Read [home-assistant-mqtt.md](home-assistant-mqtt.md) to enable and test MQTT.
 The export is disabled by default; starting from source does not send anything.
 
+## Visual Studio Code (Windows)
+
+Open the checkout folder (the folder containing `pom.xml` and `tools/RunFromSource.java`) in VS Code. Use the recommended Java extensions when prompted. The tasks use the full JDK's `java` from PATH, not Maven.
+
+- **Ctrl+Shift+B**: run the default *Companion: Build* task (compile only).
+- **Terminal → Run Task → Companion: Build and run**: compile and launch the actual source version.
+- **F5**, configuration *Companion: Debug from source*: build with debug symbols, start the actual application JVM suspended and attach the Java debugger. Set breakpoints in `src/main/java`. Only the child JVM listens, on `127.0.0.1:5005`; debugging is opt-in. If the port is occupied, close the previous debug instance or free the port first. Closing/disconnecting the debugger may leave the application running; close Companion or terminate its debug task before another run.
+
+When prompted, enter the installation directory containing `launcher.xml` and `data` (the suggested Windows path is `C:\Gaming\LOTRO Companion`; correct it if your installation is elsewhere). Do not point to the source checkout unless it really is the installed distribution. No broker password belongs in VS Code configuration or Git. MQTT configuration remains in the Companion UI.
+
 ## Change code and rerun
 
 Edit source in the checkout (for example with IntelliJ IDEA or VS Code),
