@@ -48,7 +48,7 @@ skipped; details remain available in the settings window.
 
 For an authenticated broker, type a password and save it for this application
 session, or supply `LOTRO_MQTT_PASSWORD` in the process environment.
-Passwords are never persisted by the integration. A remembered password is
+Passwords are not persisted by the integration itself. For the VS Code source launcher, an optional Git-ignored `.env.local` file can supply the environment variable across restarts; it stores the password as plain text. See [development.md](development.md). A remembered password is
 scoped to the broker and username; selecting a different connection does not
 reuse it. Forget password clears the session value, not any externally supplied
 environment variable. For unattended restart with an authenticated broker,
