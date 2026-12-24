@@ -102,10 +102,29 @@ public class RunFromSource {
     Files.writeString(argfile,"-Xms256m\n-Xmx1024m\n-Duser.language=en\n"+swingCompatibility+logging+debugOption+"-cp\n"+quote(join(runtime))+"\n"+MAIN+"\n",StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
     System.out.println("Starting freshly compiled Companion (not the installed application JAR).");
     System.out.println("Using existing data and preferences; do not run the stock Companion in parallel.");
-    int exit=new ProcessBuilder(java.toString(),"@"+argfile).directory(install.toFile()).inheritIO().start().waitFor();
+    ProcessBuilder application=new ProcessBuilder(java.toString(),"@"+argfile).directory(install.toFile()).inheritIO();
+    loadLocalMqttPassword(repo.resolve(".env.local"),application.environment());
+    int exit=application.start().waitFor();
     if(exit!=0) System.exit(exit);
   }
 
+
+  // This is a literal KEY=value file, not a shell script. Never log the value.
+  private static void loadLocalMqttPassword(Path file, Map<String,String> environment) throws IOException {
+    if(!Files.exists(file) || environment.containsKey("LOTRO_MQTT_PASSWORD")) return;
+    if(!Files.isRegularFile(file)) throw new IOException("The local .env.local must be a regular file.");
+    String value=null;
+    for(String line:Files.readAllLines(file,StandardCharsets.UTF_8)) {
+      String trimmed=line.trim();
+      if(trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+      int equals=line.indexOf('=');
+      if(equals<0 || !line.substring(0,equals).trim().equals("LOTRO_MQTT_PASSWORD"))
+        throw new IOException("Invalid .env.local entry; use LOTRO_MQTT_PASSWORD= followed by the password.");
+      if(value!=null) throw new IOException("Duplicate LOTRO_MQTT_PASSWORD in .env.local.");
+      value=line.substring(equals+1);
+    }
+    if(value!=null && !value.isEmpty()) environment.put("LOTRO_MQTT_PASSWORD",value);
+  }
 
   private static boolean isRuntime(Path p) {
     return Files.isDirectory(p.resolve("lib")) && Files.isDirectory(p.resolve("data"));
