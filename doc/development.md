@@ -90,8 +90,14 @@ recommendations from that profile's Extensions view.
 
 All build/run/debug tasks automatically use the checkout-local runtime and the
 full JDK's java from PATH. They do not ask for a separate installation path.
-No broker password belongs in VS Code configuration or Git. MQTT configuration
-remains in the Companion UI.
+For MQTT authentication across restarts, copy `.env.local.example` to
+`.env.local` in the checkout root and enter the password after the equals
+sign. The source launcher reads it for both Build and run and F5, and passes
+it to the application as LOTRO_MQTT_PASSWORD. The file is Git-ignored and
+contains a plain-text password: protect it with your Windows account permissions.
+The password is literal (no shell expansion or quote removal). An existing
+LOTRO_MQTT_PASSWORD environment variable takes precedence. Restart Companion
+after changing the file. Other MQTT settings remain in the Companion UI.
 
 ## Change code and rerun
 
