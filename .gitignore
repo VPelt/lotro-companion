@@ -37,3 +37,6 @@
 # Checkout-local Companion runtime (libraries, game data and user data)
 /runtime/*
 !/runtime/README.md
+
+# Local secrets for the source launcher
+/.env.local
