@@ -46,3 +46,7 @@ Minimum native proof for actual counters: capture only the specific quest/deed+c
 ## Test evidence
 
 Standalone local Java21/ECJ compile of five actual independent classes plus new parser/helper test; `ObjectiveSourceEvidenceSelfTest` exit0. Source-shaped synthetic fixture includes 17 serialized count, 0 serialized, target-shaped complete 10, absent/negative, missing objective, repeat completionCount=2, duplicate index, separate char same display name other world, deed scope, unchanged legacy, default off and interval precision. No game/user data; no full Maven build/Actions, install or broker writes. Keep issue open for D3b and actual native observed counter proof.
+
+### Page budget safeguard
+
+D3b coordination: the actual writer default page limit is 16 KiB, smaller than the B2 observation transport limit. The opt-in source field is withheld (only this field; parent state/completionCount still emitted) if serialized fact bytes plus a conservative 1024-byte framing reserve exceed objectiveEvidencePageBytes (default 16384, optionally lower 2048–16384). No global page limit increase or truncation. Actual writer must still validate exact encoded page size at commissioning. New focused fixture verifies oversized field and lower configured budget, preserving parent facts; standalone Java21/ECJ self-test passed again.
