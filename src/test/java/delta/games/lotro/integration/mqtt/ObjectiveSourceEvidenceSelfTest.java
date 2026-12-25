@@ -46,6 +46,14 @@ public final class ObjectiveSourceEvidenceSelfTest {
     check(!body(malformed,"quests","World",p).contains("objectiveSourceEvidence"),"duplicate nested source index withheld");
     String badCount=Q.replace("count='17'","count='-1'");
     check(body(badCount,"quests","World",p).contains("\"serializedCountStatus\":\"invalid\""),"malformed count unknown");
+    StringBuilder large=new StringBuilder("<questsStatus><questStatus key='1' name='Large' state='UNDERWAY' completionCount='2'><objectiveStatus index='0' state='UNDERWAY'>");
+    for(int i=0;i<128;i++) large.append("<conditionStatus index='").append(i).append("' count='100' state='UNDERWAY'/>");
+    large.append("</objectiveStatus></questStatus></questsStatus>");
+    String overPage=body(large.toString(),"quests","World",p);
+    check(!overPage.contains("objectiveSourceEvidence")&&overPage.contains("\"field\":\"completionCount\""),"oversized field withheld; preserve parent completionCount");
+    p.setProperty("objectiveEvidencePageBytes","2048");
+    check(!body(Q,"quests","World",p).contains("objectiveSourceEvidence"),"lower commissioned page limit");
+    p.remove("objectiveEvidencePageBytes");
     p.setProperty("observationPrecision","interval");p.setProperty("intervalEvidenceGroups","quests");
     String interval=body(Q,"quests","World",p);
     check(interval.contains("\"schemaRevision\":3")&&interval.contains("\"observationNotBefore\":\"2026-03-01T10:00:00Z\""),"interval precision preserved when attested");
