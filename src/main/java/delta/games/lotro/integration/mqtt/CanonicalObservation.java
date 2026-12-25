@@ -77,7 +77,7 @@ final class CanonicalObservation {
     Map<String,Object> fact=object("scope","character","subjectId",subject,"reference",ref(type,id),
         "field",field,"status","known","value",value,"observedAt",null,
         "importedAt",exported,"source",object("kind","companion","recordId",sha+":"+dataset,
-        "revision",sha,"evidence",evidence),"coverage",object("state","partial"));
+        "revision",sha,"evidence",field.equals(ObjectiveSourceEvidence.FIELD)?evidence+"; exact serialized XML source only; objective/condition indices parent-local, no native count or attempt asserted":evidence),"coverage",object("state","partial"));
     if(observationDate!=null) fact.put("observationDate",observationDate);
     if(profile.intervalEvidenceGroups.contains(dataset)) {
       fact.put("observationNotBefore",captureStart.toString());
@@ -97,9 +97,13 @@ final class CanonicalObservation {
       case "deeds": {
         String type=group.equals("quests")?"quest":"deed";
         Map<String,Object> counts=map(parsed.get("known_completion_counts"));
+        Map<String,Object> objectives=map(parsed.get("objective_source_evidence"));
         for(Map.Entry<String,Object> e:map(parsed.get("observed_states")).entrySet()) {
           put(type,e.getKey(),"state",e.getValue().equals("COMPLETED")?"completed":"in_progress");
           if(counts.containsKey(e.getKey())) put(type,e.getKey(),"completionCount",counts.get(e.getKey()));
+          // Disabled until D3b typed source-evidence field and reader explicitly commissioned.
+          if(profile.objectiveEvidenceGroups.contains(group)&&objectives.containsKey(e.getKey()))
+            put(type,e.getKey(),ObjectiveSourceEvidence.FIELD,objectives.get(e.getKey()));
         }
         break;
       }
