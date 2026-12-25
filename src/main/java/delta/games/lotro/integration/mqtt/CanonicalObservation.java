@@ -84,6 +84,11 @@ final class CanonicalObservation {
       fact.put("observationNotAfter",fileWrittenAt.toString());
       if(observationDate!=null) fact.put("observationTimeZone",zone.getId());
     }
+    // B3 default page is 16 KiB, not the larger transport message bound. Withhold only
+    // oversized source-evidence field, never parent state/count; commissioning can lower budget.
+    if(field.equals(ObjectiveSourceEvidence.FIELD)&&json(fact).getBytes(StandardCharsets.UTF_8).length+1024>profile.objectiveEvidencePageBytes) {
+      withheld++; return;
+    }
     List<Map<String,Object>> aggregate=groups.computeIfAbsent(key,k->new ArrayList<>());
     for(Map<String,Object> existing:aggregate) if(field.equals(existing.get("field"))) {
       if(!value.equals(existing.get("value"))) throw new IllegalArgumentException("Conflicting fields in one source group");
