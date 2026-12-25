@@ -68,6 +68,7 @@ public final class MqttSettingsDialog {
     private final JTextField username=new JTextField(24);
     private final JPasswordField password=new JPasswordField(24);
     private final JComboBox<Integer> interval=new JComboBox<>();
+    private final JComboBox<String> profile=new JComboBox<>(new String[]{"legacy","canonical"});
     private final JTextArea characterHint=hintArea();
     private final JTextArea securityHint=hintArea();
     private final JTextArea credentialHint=hintArea();
@@ -93,6 +94,8 @@ public final class MqttSettingsDialog {
 
       enabled.setSelected(settings.enabled);
       extended.setSelected(settings.extended);
+      profile.setSelectedItem(settings.exportProfile);
+      profile.setToolTipText("Legacy: existing retained snapshots. Canonical: B3 observations and confirmed application ACK; requires approved local crosswalk.");
       extended.setToolTipText("Include character wallet, skills, titles, emotes, travel destinations and birds. No account data.");
       scopeHint.setText("Wallet, skills, titles, emotes, travel destinations and birds. Only newly imported files.");
       broker.setText(settings.broker);
@@ -117,6 +120,7 @@ public final class MqttSettingsDialog {
       row(target,1,"Character",characterHint);
       row(target,2,"Export scope",extended);
       row(target,3,"",scopeHint);
+      row(target,4,"Export profile",profile);
       content.add(target);
       content.add(Box.createVerticalStrut(10));
       JPanel status=section("Status");
@@ -137,7 +141,7 @@ public final class MqttSettingsDialog {
       actions.add(cancel);
       actions.add(save);
       add(actions,BorderLayout.SOUTH);
-      inputs.addAll(Arrays.asList(enabled,extended,broker,username,password,interval,forget));
+      inputs.addAll(Arrays.asList(enabled,extended,broker,username,password,interval,forget,profile));
 
       DocumentListener changed=new DocumentListener() {
         public void insertUpdate(DocumentEvent e) { updateInputs(); }
@@ -149,6 +153,7 @@ public final class MqttSettingsDialog {
       enabled.addActionListener(e->updateInputs());
       extended.addActionListener(e->updateInputs());
       interval.addActionListener(e->updateInputs());
+      profile.addActionListener(e->updateInputs());
       forget.setToolTipText("Clear entered and remembered session password; environment variable is unchanged.");
       forget.addActionListener(e->{
         MqttSessionCredentials.forget();
@@ -184,7 +189,7 @@ public final class MqttSettingsDialog {
     }
 
     private MqttSettings current() {
-      return new MqttSettings(enabled.isSelected(),broker.getText(),username.getText(),extended.isSelected(),(Integer)interval.getSelectedItem());
+      return new MqttSettings(enabled.isSelected(),broker.getText(),username.getText(),extended.isSelected(),(Integer)interval.getSelectedItem(),(String)profile.getSelectedItem(),null);
     }
 
     private void updateInputs() {
@@ -212,6 +217,12 @@ public final class MqttSettingsDialog {
       char[] entered=password.getPassword();
       try {
         if(entered.length>0&&settings.username.isEmpty()) throw new IllegalArgumentException("Enter a username or clear the password.");
+        if(settings.exportProfile.equals("canonical")) {
+          try {
+            settings=new MqttSettings(settings.enabled,settings.broker,settings.username,settings.extended,settings.intervalMinutes,
+                settings.exportProfile,CanonicalProfile.load());
+          } catch(Exception ex) { throw new IllegalArgumentException("Canonical crosswalk missing/invalid. See MQTT setup documentation."); }
+        }
         if(settings.enabled) settings.validateSync();
         else if(!settings.broker.isEmpty()) settings.validateConnection();
         settings.save();

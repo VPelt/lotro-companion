@@ -214,3 +214,7 @@ availability, zero quantities, duplicate/invalid records, secure XML parsing,
 and the complete-ID-list payload size policy. The settings and periodic target self-tests cover opt-in persistence, legacy migration and rejection of a changed scope. Real import/export data and the six new retained topics
 still need acceptance testing with the Windows client and MQTT broker.
 
+
+## Canonical MQTT profile (staged, not enabled by default)
+
+See [canonical source adapter](home-assistant-canonical-mqtt.md) for the opt-in producer-only observation contract, approved identity crosswalk, precision and test instructions. The legacy profile remains the default.

@@ -13,6 +13,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
+import java.util.ArrayList;
 import java.util.logging.Logger;
 
 /** Optional, one-way export after the regular Companion import completes. */
@@ -82,8 +84,18 @@ public final class HomeAssistantMqttExport {
         return failed(Outcome.SKIPPED);
       }
 
+      boolean canonical=config.exportProfile.equals("canonical");
+      if(canonical&&config.canonical.subject(world,character)==null) {
+        report("Skipped","Character/world is not in the approved canonical identity crosswalk; no publication.");
+        return failed(Outcome.SKIPPED);
+      }
       Path root=toon.getRootDir().toPath().toRealPath();
       Map<String,byte[]> payloads=new LinkedHashMap<>();
+      List<CanonicalObservation> observations=new ArrayList<>();
+      List<String> observationGroups=new ArrayList<>();
+      Map<String,Integer> groupMessages=new LinkedHashMap<>(),groupConfirmed=new LinkedHashMap<>();
+      Map<String,String> groupWarning=new LinkedHashMap<>();
+      int[] canonicalConfirmed={0};
       int baseCount=CompanionSnapshot.GROUPS.length;
       int total=baseCount+(config.extended?CompanionSnapshot.EXTRA_GROUPS.length:0);
       for(int i=0;i<total;i++) {
@@ -103,14 +115,28 @@ public final class HomeAssistantMqttExport {
           byte[] xml=readBounded(file);
           if(!modified.equals(Files.getLastModifiedTime(file))) throw new IllegalStateException("File changed during read");
           String date=modified.toInstant().atZone(ZoneId.systemDefault()).toLocalDate().toString();
-          payloads.put(MqttSettings.topicRoot(character)+group,CompanionSnapshot.convert(group,xml,character,date));
+          if(canonical) {
+            CanonicalObservation.Result result=CanonicalObservation.convert(config.canonical,group,xml,character,world,
+                Instant.ofEpochMilli(startedAt),modified.toInstant(),Instant.now(),ZoneId.systemDefault());
+            if(observations.size()+result.messages.size()>CanonicalObservation.MAX_MESSAGES)
+              throw new IllegalArgumentException("Canonical batch exceeds limit");
+            if(result.messages.isEmpty()) {
+              groupStatus.put(group,"no safely mapped facts; "+result.withheld+" withheld");
+              continue;
+            }
+            groupMessages.put(group,result.messages.size());
+            groupConfirmed.put(group,0);
+            if(result.withheld>0) groupWarning.put(group,result.withheld+" unmapped/unknown source rows withheld");
+            observations.addAll(result.messages);
+            for(int n=0;n<result.messages.size();n++) observationGroups.add(group);
+          } else payloads.put(MqttSettings.topicRoot(character)+group,CompanionSnapshot.convert(group,xml,character,date));
           groupStatus.put(group,"ready");
         } catch(Exception e) {
           groupStatus.put(group,"invalid or over limit");
           LOG.warning("MQTT export skipped invalid "+group+" snapshot ("+e.getClass().getSimpleName()+")");
         }
       }
-      if(payloads.isEmpty()) {
+      if(payloads.isEmpty()&&observations.isEmpty()) {
         report(groupStatus.containsValue("invalid or over limit")?"No usable snapshots":"No changes",
             "No usable freshly written snapshots; previous MQTT state kept."+formatGroupStatus(groupStatus));
         LOG.info("MQTT export: no freshly written snapshots");
@@ -121,6 +147,33 @@ public final class HomeAssistantMqttExport {
         return failed(Outcome.SKIPPED);
       }
       password=MqttSessionCredentials.resolve(config);
+      if(canonical) {
+        report("Forwarding…","Waiting for canonical writer confirmations on "+observations.size()+" observation(s).");
+        try {
+          MqttTransport.sendCanonical(config,password,observations,stillCurrent,(index,status)-> {
+            String group=observationGroups.get(index);
+            if("accepted".equals(status)||"unchanged".equals(status)) {
+              canonicalConfirmed[0]++;
+              int count=groupConfirmed.merge(group,1,Integer::sum);
+              if(count==groupMessages.get(group))
+                groupStatus.put(group,"confirmed"+(groupWarning.containsKey(group)?"; "+groupWarning.get(group):""));
+              else if(groupStatus.get(group).startsWith("ready")) groupStatus.put(group,"ready; partial acknowledgements");
+            } else {
+              groupStatus.put(group,"not confirmed ("+status+")");
+            }
+          });
+        } catch(Exception e) {
+          groupStatus.replaceAll((g,status)->status.startsWith("ready")?"not fully confirmed":status);
+          report("Canonical forwarding incomplete","Confirmed "+canonicalConfirmed[0]+"/"+observations.size()+
+              " observation(s). "+MqttTransport.describe(e)+formatGroupStatus(groupStatus));
+          LOG.warning("Canonical MQTT export incomplete; normal import unaffected");
+          return failed(Outcome.FAILED);
+        }
+        boolean all=canonicalConfirmed[0]==observations.size();
+        report(all?"Canonical confirmed":"Canonical incomplete","Confirmed "+canonicalConfirmed[0]+"/"+observations.size()+
+            " observation(s) by the canonical writer. Partial/withheld groups are not complete."+formatGroupStatus(groupStatus));
+        return failed(all?Outcome.PUBLISHED:Outcome.FAILED);
+      }
       report("Publishing…","Publishing "+payloads.size()+" snapshot(s).");
       MqttTransport.send(config,password,payloads,count->published[0]=count);
       int skipped=total-published[0];

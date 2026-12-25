@@ -28,6 +28,22 @@ final class CompanionSnapshot {
   private CompanionSnapshot() {}
 
   static byte[] convert(String group, byte[] xml, String character, String snapshotDate) throws Exception {
+    Map<String,Object> result = parse(group,xml,character,snapshotDate);
+    byte[] output = json(result).getBytes(StandardCharsets.UTF_8);
+    // Names are an optional convenience, never truncate the actual identifier set.
+    if (output.length > MAX_JSON_BYTES && result.containsKey("names")) {
+      result.remove("names");
+      result.put("names_included",false);
+      output=json(result).getBytes(StandardCharsets.UTF_8);
+    }
+    if (output.length > MAX_JSON_BYTES) throw new IllegalArgumentException("Snapshot exceeds 16 KiB; no truncation");
+    return output;
+  }
+
+  static Map<String,Object> parse(String group, byte[] xml, String character, String snapshotDate) throws Exception {
+    return parse(group,xml,character,snapshotDate,false);
+  }
+  static Map<String,Object> parse(String group, byte[] xml, String character, String snapshotDate, boolean canonical) throws Exception {
     if (xml.length > MAX_XML_BYTES) throw new IllegalArgumentException("XML exceeds size limit");
     DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
     factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
@@ -46,7 +62,7 @@ final class CompanionSnapshot {
       case "quests":
       case "deeds":
         expect(root, group + "Status");
-        status(root, group.equals("quests"), result);
+        status(root, group.equals("quests"), result, canonical);
         break;
       case "reputation":
         expect(root, group);
@@ -87,22 +103,14 @@ final class CompanionSnapshot {
         break;
       default: throw new IllegalArgumentException("Unknown group");
     }
-    byte[] output = json(result).getBytes(StandardCharsets.UTF_8);
-    // Names are an optional convenience, never truncate the actual identifier set.
-    if (output.length > MAX_JSON_BYTES && result.containsKey("names")) {
-      result.remove("names");
-      result.put("names_included",false);
-      output=json(result).getBytes(StandardCharsets.UTF_8);
-    }
-    if (output.length > MAX_JSON_BYTES) throw new IllegalArgumentException("Snapshot exceeds 16 KiB; no truncation");
-    return output;
+    return result;
   }
 
-  private static void status(Element root, boolean quest, Map<String,Object> out) {
+  private static void status(Element root, boolean quest, Map<String,Object> out, boolean canonical) {
     List<String> completed = new ArrayList<>();
     List<Object> underway = new ArrayList<>();
     List<Object> epic = new ArrayList<>();
-    Map<String,Object> repeated = object();
+    Map<String,Object> repeated = object(), states = object(), counts = object();
     Set<String> seen = new HashSet<>();
     List<Element> records = children(root, quest ? "questStatus" : "deedStatus");
     for (Element e : records) {
@@ -113,6 +121,10 @@ final class CompanionSnapshot {
       if (!"COMPLETED".equals(state) && !"UNDERWAY".equals(state))
         throw new IllegalArgumentException("Unsupported status");
       Long count = optionalNumber(e,"completionCount");
+      if(canonical) {
+        states.put(id,state);
+        if(count!=null) counts.put(id,count);
+      }
       if (count != null && count > 0) repeated.put(id,count);
       if ("COMPLETED".equals(state) || (count != null && count > 0)) completed.add(id);
       if ("UNDERWAY".equals(state)) underway.add(quest ? object("id",id,"name",name) : id);
@@ -126,6 +138,10 @@ final class CompanionSnapshot {
     out.put("repeat_completion_counts",repeated);
     out.put("total_records",records.size());
     out.put("underway_count",underway.size());
+    if(canonical) {
+      out.put("observed_states",states);
+      out.put("known_completion_counts",counts);
+    }
     if (quest) out.put("epic_book2_book3",epic);
   }
 
@@ -303,19 +319,19 @@ final class CompanionSnapshot {
     if (map.containsKey(key)) throw new IllegalArgumentException("Duplicate key");
     map.put(key,value);
   }
-  private static Map<String,Object> object(Object... fields) {
+  static Map<String,Object> object(Object... fields) {
     Map<String,Object> map=new LinkedHashMap<>();
     for(int i=0;i<fields.length;i+=2) map.put((String)fields[i],fields[i+1]);
     return map;
   }
-  private static String hash(byte[] xml) throws Exception {
+  static String hash(byte[] xml) throws Exception {
     StringBuilder result=new StringBuilder();
     for(byte b: MessageDigest.getInstance("SHA-256").digest(xml))
       result.append(String.format(Locale.ROOT,"%02x",b & 0xff));
     return result.toString();
   }
 
-  private static String json(Object value) {
+  static String json(Object value) {
     if (value==null) return "null";
     if (value instanceof Number || value instanceof Boolean) return value.toString();
     if (value instanceof Map) {

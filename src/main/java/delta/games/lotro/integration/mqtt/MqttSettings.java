@@ -16,10 +16,18 @@ final class MqttSettings {
   static final int[] INTERVALS={5,10,15,30,60};
   static final int DEFAULT_INTERVAL=10;
   final boolean enabled,extended;
-  final String broker,username;
+  final String broker,username,exportProfile;
+  final CanonicalProfile canonical;
   final int intervalMinutes;
 
   MqttSettings(boolean enabled,String broker,String username,boolean extended,int intervalMinutes) {
+    this(enabled,broker,username,extended,intervalMinutes,"legacy",null);
+  }
+
+  MqttSettings(boolean enabled,String broker,String username,boolean extended,int intervalMinutes,
+      String exportProfile,CanonicalProfile canonical) {
+    this.exportProfile=exportProfile;
+    this.canonical=canonical;
     this.enabled=enabled;
     this.broker=clean(broker);
     this.username=clean(username);
@@ -29,7 +37,7 @@ final class MqttSettings {
 
   static MqttSettings defaults() { return new MqttSettings(false,"","",false,DEFAULT_INTERVAL); }
   MqttSettings withEnabled(boolean value) {
-    return new MqttSettings(value,broker,username,extended,intervalMinutes);
+    return new MqttSettings(value,broker,username,extended,intervalMinutes,exportProfile,canonical);
   }
 
   private static String clean(String value) { return value==null?"":value.trim(); }
@@ -51,8 +59,11 @@ final class MqttSettings {
     try { minutes=Integer.parseInt(p.getProperty("intervalMinutes",Integer.toString(DEFAULT_INTERVAL))); }
     catch(NumberFormatException ex) { enabled=false; }
     if(!validInterval(minutes)) { minutes=DEFAULT_INTERVAL; enabled=false; }
+    String profile=p.getProperty("exportProfile","legacy");
+    if(!profile.equals("legacy")&&!profile.equals("canonical")) throw new IllegalArgumentException("Invalid export profile");
+    CanonicalProfile canonical=profile.equals("canonical")?CanonicalProfile.load(path.resolveSibling("canonical-mqtt.properties")):null;
     return new MqttSettings(enabled,p.getProperty("broker"),p.getProperty("username"),
-        "true".equalsIgnoreCase(p.getProperty("extended")),minutes);
+        "true".equalsIgnoreCase(p.getProperty("extended")),minutes,profile,canonical);
   }
 
   static boolean validInterval(int minutes) {
@@ -73,6 +84,8 @@ final class MqttSettings {
   void validateSync() {
     validateConnection();
     if(!validInterval(intervalMinutes)) throw new IllegalArgumentException("Select a valid synchronization interval.");
+    if(!exportProfile.equals("legacy")&&(!exportProfile.equals("canonical")||canonical==null))
+      throw new IllegalArgumentException("Canonical profile needs a valid approved crosswalk.");
   }
 
   static boolean validIdentity(String character,String world) {
@@ -87,7 +100,8 @@ final class MqttSettings {
 
   boolean sameConfiguration(MqttSettings other) {
     return other!=null&&enabled==other.enabled&&extended==other.extended&&
-        intervalMinutes==other.intervalMinutes&&broker.equals(other.broker)&&username.equals(other.username);
+        intervalMinutes==other.intervalMinutes&&broker.equals(other.broker)&&username.equals(other.username)&&
+        exportProfile.equals(other.exportProfile)&&java.util.Objects.equals(canonical,other.canonical);
   }
 
   void save() throws Exception { save(settingsFile()); }
@@ -100,6 +114,7 @@ final class MqttSettings {
     }
     Properties p=new Properties();
     p.setProperty("periodicEnabled",Boolean.toString(enabled));
+    p.setProperty("exportProfile",exportProfile);
     p.setProperty("intervalMinutes",Integer.toString(intervalMinutes));
     p.setProperty("extended",Boolean.toString(extended));
     p.setProperty("broker",broker);
