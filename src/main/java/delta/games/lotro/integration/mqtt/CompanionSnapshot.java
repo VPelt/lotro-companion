@@ -110,7 +110,7 @@ final class CompanionSnapshot {
     List<String> completed = new ArrayList<>();
     List<Object> underway = new ArrayList<>();
     List<Object> epic = new ArrayList<>();
-    Map<String,Object> repeated = object(), states = object(), counts = object();
+    Map<String,Object> repeated = object(), states = object(), counts = object(), objectives = object();
     Set<String> seen = new HashSet<>();
     List<Element> records = children(root, quest ? "questStatus" : "deedStatus");
     for (Element e : records) {
@@ -124,6 +124,8 @@ final class CompanionSnapshot {
       if(canonical) {
         states.put(id,state);
         if(count!=null) counts.put(id,count);
+        Map<String,Object> evidence=ObjectiveSourceEvidence.parse(e,state,count);
+        if(evidence!=null) objectives.put(id,evidence);
       }
       if (count != null && count > 0) repeated.put(id,count);
       if ("COMPLETED".equals(state) || (count != null && count > 0)) completed.add(id);
@@ -141,6 +143,7 @@ final class CompanionSnapshot {
     if(canonical) {
       out.put("observed_states",states);
       out.put("known_completion_counts",counts);
+      out.put("objective_source_evidence",objectives);
     }
     if (quest) out.put("epic_book2_book3",epic);
   }
