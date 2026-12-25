@@ -1,0 +1,224 @@
+package delta.games.lotro.integration.mqtt;
+
+import static delta.games.lotro.integration.mqtt.CompanionSnapshot.object;
+import static delta.games.lotro.integration.mqtt.CompanionSnapshot.json;
+import static delta.games.lotro.integration.mqtt.CompanionSnapshot.hash;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+
+/** D4a pure staged source adapter. No native extraction, file creation, MQTT or item action. */
+final class InventorySourceEvidence {
+  static final String FIELD="inventorySourceSnapshot";
+  static final String FORMAT="companion-core-24.12-storage-xml";
+  static final Set<String> GROUPS=Set.of("bags","personal_bank","shared_bank");
+  static final int MAX_SLOTS=2048;
+  private InventorySourceEvidence() {}
+
+  /** Approved private mapping supplied by the commissioning caller. Character alias already
+   * resolved by B2, account link must match independent native account+world evidence.
+   * Container is one stable reviewed container id for this group+owner+world.
+   */
+  record Owner(String characterId,String worldId,String accountId,String containerId) {
+    Owner {
+      CanonicalProfile.segment(characterId); CanonicalProfile.segment(worldId);
+      CanonicalProfile.segment(containerId);
+      if(accountId!=null) CanonicalProfile.segment(accountId);
+    }
+  }
+
+  /** Only construct from a proven actual native capture callback, NOT from file modification,
+   * status timestamp, file presence or FINISHED alone. Exact bytes must match digest.
+   * Whole capture complete is an independent proof from loaded/positive rows.
+   * For shared bank accountId/worldId must be independently attested native owner mapping.
+   */
+  record CaptureProof(String group,String characterId,String worldId,String accountId,String sourceSha256,
+      Instant captureStart,Instant captureEnd,boolean loaded,boolean allRecordedStacksPositiveAndExact,
+      boolean entireContainerCaptured,String evidenceId) {
+    CaptureProof {
+      if(!GROUPS.contains(group)||characterId==null||worldId==null||sourceSha256==null||!sourceSha256.matches("[0-9a-f]{64}")
+          ||captureStart==null||captureEnd==null||captureEnd.isBefore(captureStart)
+          ||evidenceId==null||evidenceId.isBlank()||evidenceId.length()>128)
+        throw new IllegalArgumentException("Invalid capture proof");
+    }
+  }
+
+  /** Raw parse evidence never implies that the game loaded, observed, or completely enumerated storage. */
+  static Map<String,Object> parse(String group,byte[] xml) throws Exception {
+    if(!GROUPS.contains(group)||xml==null||xml.length>CompanionSnapshot.MAX_XML_BYTES)throw new IllegalArgumentException("Unsupported storage source");
+    DocumentBuilderFactory f=DocumentBuilderFactory.newInstance();
+    f.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING,true);
+    f.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true);
+    f.setFeature("http://xml.org/sax/features/external-general-entities",false);
+    f.setFeature("http://xml.org/sax/features/external-parameter-entities",false);
+    f.setXIncludeAware(false); f.setExpandEntityReferences(false);
+    f.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD,""); f.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA,"");
+    Element root=f.newDocumentBuilder().parse(new ByteArrayInputStream(xml)).getDocumentElement();
+    boolean bags=group.equals("bags");
+    if(!root.getTagName().equals(bags?"bags":"vault"))throw new IllegalArgumentException("Unexpected storage root");
+    Long max=number(root,"max",false), used=bags?null:number(root,"used",false);
+    List<Element> statuses=children(root,"status");
+    if(statuses.size()>1)throw new IllegalArgumentException("Duplicate storage status");
+    Long time=statuses.isEmpty()?null:nonNegativeLong(statuses.get(0),"time");
+    List<Map<String,Object>> rows=new ArrayList<>();
+    Set<String> instances=new HashSet<>();
+    Set<Long> occupied=new HashSet<>();
+    if(bags) {
+      // Bag item index is the exact unique source join key. Layout is optional and may be absent.
+      Map<Long,long[]> layout=new HashMap<>();
+      Set<Long> bagsSeen=new HashSet<>();
+      for(Element setup:children(root,"setup")) {
+        Long bi=number(setup,"bagIndex",true), size=number(setup,"bagSize",true);
+        if(!bagsSeen.add(bi))throw new IllegalArgumentException("Duplicate bag index");
+        Set<Long> positions=new HashSet<>();
+        for(Element pos:children(setup,"slotSetup")) {
+          Long slot=number(pos,"slotIndex",true), item=number(pos,"itemIndex",true);
+          if(slot>=size||!positions.add(slot)||layout.putIfAbsent(item,new long[]{bi,slot})!=null)
+            throw new IllegalArgumentException("Ambiguous bag layout");
+        }
+      }
+      for(Element slot:children(root,"slot")) {
+        Long index=number(slot,"index",true);
+        if(!occupied.add(index))throw new IllegalArgumentException("Duplicate bag item index");
+        long[] mapped=layout.get(index);
+        rows.add(item(slot,instances,object("itemIndex",index,"bagIndex",mapped==null?null:mapped[0],
+            "slotIndex",mapped==null?null:mapped[1],"chestId",null,"serializedOrdinal",null)));
+        if(rows.size()>MAX_SLOTS)throw new IllegalArgumentException("Storage slot bound");
+      }
+      used=(long)occupied.size();
+    } else {
+      Set<Long> chests=new HashSet<>();
+      for(Element chest:children(root,"chest")) {
+        Long id=number(chest,"id",true);
+        if(!chests.add(id))throw new IllegalArgumentException("Duplicate vault chest");
+        int ordinal=0;
+        for(Element slot:children(chest,"slot")) {
+          // Writer has NO actual vault slot index. Serial order is not a stable slot identity.
+          rows.add(item(slot,instances,object("itemIndex",null,"bagIndex",null,"slotIndex",null,
+              "chestId",id,"serializedOrdinal",ordinal++)));
+          if(rows.size()>MAX_SLOTS)throw new IllegalArgumentException("Storage slot bound");
+        }
+      }
+    }
+    boolean consistent=max!=null&&max>0&&used!=null&&used<=max&&used==rows.size();
+    return object("sourceFormat",FORMAT,"containerKind",group,"sourceSha256",hash(xml),
+        "serializedStatusTime",time,"serializedCapacity",max,"serializedOccupiedSlots",used,
+        "serializationConsistent",consistent,"coverage","unknown","rows",rows);
+  }
+
+  private static Map<String,Object> item(Element slot,Set<String> instances,Map<String,Object> location) {
+    List<Element> found=children(slot,"item");
+    if(found.size()!=1)throw new IllegalArgumentException("Missing or duplicate direct item");
+    Element item=found.get(0);
+    String id=itemId(item);
+    // Writer only writes count when >1; reader defaults to 1. Actual positive occupied stack is
+    // established independently by CaptureProof, since CountedItem itself does not prohibit zero.
+    Long serialized=slot.hasAttribute("count")?number(slot,"count",true):1L;
+    if(serialized<1)throw new IllegalArgumentException("Nonpositive serialized stack");
+    String instance=optionalInternalId(item,"instanceId"), boundTo=optionalInternalId(item,"boundTo");
+    if(instance!=null&&!instances.add(instance))throw new IllegalArgumentException("Duplicate item instance in one container");
+    return object("itemId",id,"instanceId",instance,"quantity",null,"quantityStatus","unknown",
+        "serializedQuantity",serialized,"serializedQuantityKind",slot.hasAttribute("count")?"explicit":"core_default_one",
+        "boundToSourceId",boundTo,"bindingStatus","unknown","location",location);
+  }
+
+  private static String itemId(Element e) {
+    // Decimal Java int (allow equivalent unsigned representation), uppercase exact 32-bit template ID.
+    if(!e.hasAttribute("key"))return null;
+    try {
+      long n=Long.parseLong(e.getAttribute("key"));
+      if(n<Integer.MIN_VALUE||n>0xffffffffL||n==0)return null;
+      return String.format(Locale.ROOT,"%08X",n&0xffffffffL);
+    } catch(NumberFormatException ex) { return null; }
+  }
+  private static String optionalInternalId(Element e,String attr) {
+    String value=e.getAttribute(attr); // core pinned asPersistedString 16 uppercase hex
+    return value.matches("[0-9A-Fa-f]{16}")&&!value.matches("0{16}")?value.toUpperCase(Locale.ROOT):null;
+  }
+  private static Long number(Element e,String attr,boolean required) {
+    if(!e.hasAttribute(attr)) {
+      if(required)throw new IllegalArgumentException("Missing "+attr);
+      return null;
+    }
+    Long n=nonNegativeLong(e,attr);
+    if(n==null||n>Integer.MAX_VALUE)throw new IllegalArgumentException("Invalid "+attr);
+    return n;
+  }
+  private static Long nonNegativeLong(Element e,String attr) {
+    if(!e.hasAttribute(attr))return null;
+    try { long n=Long.parseLong(e.getAttribute(attr));return n>=0?n:null; } catch(NumberFormatException ex) {return null;}
+  }
+  private static List<Element> children(Element e,String tag) {
+    List<Element> out=new ArrayList<>();
+    for(Node n=e.getFirstChild();n!=null;n=n.getNextSibling())
+      if(n instanceof Element && tag.equals(n.getNodeName()))out.add((Element)n);
+    return out;
+  }
+
+  /** Staged one-container draft. Empty unverified/unloaded never produces a write, including
+   * zero-capacity default file; no inferred account linkage. The supplied profile defaults off.
+   * D4b must admit this typed field/atomic snapshot before a reviewed transport is connected.
+   */
+  @SuppressWarnings("unchecked")
+  static Map<String,Object> draft(Set<String> enabledGroups,String group,Owner owner,byte[] xml,
+      CaptureProof proof,Instant exported,ZoneId zone,int pageBytes) throws Exception {
+    if(!GROUPS.contains(group)||enabledGroups==null||!GROUPS.containsAll(enabledGroups)
+        ||pageBytes<2048||pageBytes>128*1024)throw new IllegalArgumentException("Invalid staged profile");
+    if(!enabledGroups.contains(group))return object("status","unknown","reason","disabled","fact",null);
+    if(proof==null||!proof.loaded()||!proof.allRecordedStacksPositiveAndExact())
+      return object("status","unknown","reason","native_capture_unverified_or_unloaded","fact",null);
+    if(!group.equals(proof.group())||!owner.characterId().equals(proof.characterId())||
+        !owner.worldId().equals(proof.worldId())||exported.isBefore(proof.captureEnd()))
+      throw new IllegalArgumentException("Capture proof scope/time mismatch");
+    boolean shared=group.equals("shared_bank");
+    if(shared&&(owner.accountId()==null||!owner.accountId().equals(proof.accountId())))
+      return object("status","unknown","reason","account_world_link_unverified","fact",null);
+    Map<String,Object> source=parse(group,xml);
+    if(!source.get("sourceSha256").equals(proof.sourceSha256()))throw new IllegalArgumentException("Capture bytes mismatch");
+    List<Map<String,Object>> rows=(List<Map<String,Object>>)source.get("rows");
+    boolean allIdentified=true;
+    for(Map<String,Object> row:rows) {
+      if(row.get("itemId")==null){allIdentified=false;continue;}
+      row.put("quantity",row.get("serializedQuantity")); row.put("quantityStatus","known");
+      // boundTo is a source-specific ID, NOT verified transferable/unbound status or another account.
+    }
+    boolean complete=proof.entireContainerCaptured()&&Boolean.TRUE.equals(source.get("serializationConsistent"))&&allIdentified;
+    if(rows.isEmpty()&&!complete)return object("status","unknown","reason","empty_not_proven","fact",null);
+    String coverage=complete?"complete":"partial";
+    source.put("coverage",coverage);
+    source.put("worldId",owner.worldId());
+    source.put("capacity",complete?source.get("serializedCapacity"):null);
+    source.put("occupiedSlots",complete?source.get("serializedOccupiedSlots"):null);
+    String subject=shared?owner.accountId():owner.characterId();
+    Map<String,Object> fact=object("scope",shared?"account":"character","subjectId",subject,
+        "reference",object("type","inventoryContainer","id",owner.containerId()),"field",FIELD,
+        "status","known","value",source,"observedAt",null,"observationNotBefore",proof.captureStart().toString(),
+        "observationNotAfter",proof.captureEnd().toString(),"importedAt",exported.toString(),
+        "source",object("kind","companion","recordId",proof.sourceSha256()+":"+group,"revision",proof.sourceSha256(),
+            "evidence","attested native positive stack capture "+proof.evidenceId()+"; "+coverage+" scope; source bytes sha256="+proof.sourceSha256()),
+        "coverage",object("state","partial")); // one field, snapshot completeness is typed inside value
+    String date=proof.captureStart().atZone(zone).toLocalDate().toString();
+    if(date.equals(proof.captureEnd().atZone(zone).toLocalDate().toString())) {
+      fact.put("observationDate",date);fact.put("observationTimeZone",zone.getId());
+    }
+    // Preserve base writer page bound. Large containers require D4b coordinated multipart/manifest
+    // support, never silently truncate or publish a partial replacement with complete coverage.
+    if(json(fact).getBytes(StandardCharsets.UTF_8).length+1024>pageBytes)
+      return object("status","unknown","reason","snapshot_requires_atomic_multipart","fact",null,"rowCount",rows.size());
+    return object("status",coverage,"kind",shared?"account":"progress","subjectId",subject,
+        "dataset",group,"schemaRevision",3,"fact",fact,"operational",false);
+  }
+}
