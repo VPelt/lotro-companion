@@ -65,7 +65,20 @@ public final class InventorySourceEvidenceSelfTest {
     var partial=draft("personal_bank",owner("char-a","personal_bank","account-one"),VAULT,proof("char-a","personal_bank",VAULT,"account-one",true,true,false),16384);
     check(partial.get("status").equals("partial")&&body(partial).contains("\"occupiedSlots\":null"),"partial positive items, total unknown");
     var unproved=draft("bags",a,BAGS,null,16384);check(unproved.get("fact")==null,"fresh file alone not proof");
-    var big=draft("bags",a,BAGS,pa,2048);check(big.get("fact")==null&&big.get("reason").equals("snapshot_requires_atomic_multipart"),"bounded whole draft no truncation");
+    var big=draft("bags",a,BAGS,pa,2048);check(big.get("fact")!=null&&Boolean.TRUE.equals(big.get("requiresCanonicalFragments"))&&big.get("dataset").equals("inventory"),"logical large capture retained, canonical writer fragments");
+    var direct=InventoryMultipart.frame(da,"companion-fixture","test-a",START.plusSeconds(6),16384);
+    check(direct.packets().size()==1&&direct.packets().get(0).topic().equals("lotro/observations/companion-fixture/progress/char-a/inventory"),"canonical inventory routing");
+    check(sharedA.get("dataset").equals("inventory"),"shared account route matches the same stable dataset name");
+    StringBuilder many=new StringBuilder("<vault max='2048' used='2048'><chest id='1'>");
+    for(int j=0;j<2048;j++) many.append("<slot count='3'><item key='100'/></slot>");
+    many.append("</chest></vault>");
+    var full=draft("shared_bank",owner("char-a","shared_bank","account-one"),many.toString(),proof("char-a","shared_bank",many.toString(),"account-one",true,true,true),16384);
+    var fragments=InventoryMultipart.frame(full,"companion-fixture","test-big",Instant.now(),131072);
+    check(fragments.packets().size()>1&&fragments.packets().stream().allMatch(x->x.payload().length<=131072&&x.topic().startsWith("lotro/ingest/inventory/companion-fixture/test-big/")),"2048 slots framed bounded, no truncation");
+    // Write only synthetic packets for cross-language TCP fixture.
+    if(args.length==1){java.nio.file.Path dir=java.nio.file.Path.of(args[0]);java.nio.file.Files.createDirectories(dir);
+      for(int j=0;j<fragments.packets().size();j++)java.nio.file.Files.write(dir.resolve(String.format("%03d.json",j)),fragments.packets().get(j).payload());}
+
     try {draft("bags",a,BAGS.replace("count='17'","count='99'"),pa,16384);throw new AssertionError("digest mismatch accepted");}catch(IllegalArgumentException expected){}
     try {InventorySourceEvidence.parse("bags",bytes(BAGS.replace("index='13'","index='12'")));throw new AssertionError("duplicate bag slot accepted");}catch(IllegalArgumentException expected){}
     try {InventorySourceEvidence.parse("bags",bytes(BAGS.replace("0000000000000002","0000000000000001")));throw new AssertionError("duplicate instance accepted");}catch(IllegalArgumentException expected){}

@@ -51,7 +51,7 @@ final class InventorySourceEvidence {
     CaptureProof {
       if(!GROUPS.contains(group)||characterId==null||worldId==null||sourceSha256==null||!sourceSha256.matches("[0-9a-f]{64}")
           ||captureStart==null||captureEnd==null||captureEnd.isBefore(captureStart)
-          ||evidenceId==null||evidenceId.isBlank()||evidenceId.length()>128)
+          ||evidenceId==null||evidenceId.isBlank()||evidenceId.length()>128||evidenceId.chars().anyMatch(c->c<32))
         throw new IllegalArgumentException("Invalid capture proof");
     }
   }
@@ -214,11 +214,15 @@ final class InventorySourceEvidence {
     if(date.equals(proof.captureEnd().atZone(zone).toLocalDate().toString())) {
       fact.put("observationDate",date);fact.put("observationTimeZone",zone.getId());
     }
-    // Preserve base writer page bound. Large containers require D4b coordinated multipart/manifest
-    // support, never silently truncate or publish a partial replacement with complete coverage.
-    if(json(fact).getBytes(StandardCharsets.UTF_8).length+1024>pageBytes)
-      return object("status","unknown","reason","snapshot_requires_atomic_multipart","fact",null,"rowCount",rows.size());
+    // D4b now supports atomic writer-owned canonical fragments. One logical
+    // capture remains one source fact; the writer, not the producer, chooses
+    // physical page boundaries. The full actual wire message is separately
+    // bounded in InventoryMultipart.frame() before any publisher can send it.
+    int bytes=json(fact).getBytes(StandardCharsets.UTF_8).length;
+    if(bytes+4096>InventoryMultipart.MAX_BATCH)
+      return object("status","unknown","reason","inventory_capture_exceeds_batch_bound","fact",null,"rowCount",rows.size());
     return object("status",coverage,"kind",shared?"account":"progress","subjectId",subject,
-        "dataset",group,"schemaRevision",3,"fact",fact,"operational",false);
+        "dataset","inventory","sourceGroup",group,"schemaRevision",3,"fact",fact,
+        "requiresCanonicalFragments",bytes+1024>pageBytes,"operational",false);
   }
 }
