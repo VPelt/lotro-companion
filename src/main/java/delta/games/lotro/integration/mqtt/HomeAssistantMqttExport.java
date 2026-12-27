@@ -59,6 +59,12 @@ public final class HomeAssistantMqttExport {
     lastResult=new ExportResult(summary,TIME.format(Instant.now())+" — "+text);
   }
 
+  /** Existing manual import entry point; no new dialog or export format. */
+  public static java.util.function.Function<delta.games.lotro.gui.clientImport.ClientImportRunner.Result,String>
+      manualForwarder() {
+    return PeriodicSyncService.getInstance().manualForwarder();
+  }
+
   /** Forward only fresh files from the actual identity supplied by the normal importer. */
   static synchronized Attempt afterImport(String character,String world,long startedAt,MqttSettings expected,
                                            java.util.function.BooleanSupplier stillCurrent) {

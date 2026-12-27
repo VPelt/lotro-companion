@@ -5,8 +5,13 @@ selects the canonical export profile. Canonical support in this branch does not
 commission identities or migrate existing MQTT data. Do not select it in a
 running environment until the matching writer datasets, producers, crosswalk,
 readiness, observation precision and migration have been accepted. No dual
-write is performed. The ordinary local-client import and its scheduling remain
-the same; write confirmation is separate from successful local import.
+write is performed. The ordinary local-client import and its scheduling remain the same; write
+confirmation is separate from successful local import. When canonical sync is
+enabled, the existing manual Import action also forwards its successfully
+imported fresh files through precisely the same exporter and approved
+world/name crosswalk as the periodic run. No new GUI controls, export XML
+changes, duplicate legacy write, or manual upload when sync is disabled.
+Unknown names do not fall back to another character or to legacy.
 
 ## Configure
 

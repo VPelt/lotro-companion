@@ -185,7 +185,7 @@ public class ClientImportDialogController extends DefaultDialogController implem
     catch(RuntimeException ex) { _importStatus.setText("Import setup failed."); return; }
     _manualBusy=true;
     boolean started=ClientImportRunner.start(_selectionCtrl.getSelectedProcess(),config,
-        this,null,(result,forwarded)-> {
+        this,delta.games.lotro.integration.mqtt.HomeAssistantMqttExport.manualForwarder(),(result,forwarded)-> {
       if (_disposed) return;
       _manualBusy=false;
       _importStatus.setText(result.succeeded()?"Import complete.":result.error);

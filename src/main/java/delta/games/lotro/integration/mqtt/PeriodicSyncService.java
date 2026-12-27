@@ -86,6 +86,25 @@ final class PeriodicSyncService {
     update();
   }
 
+  /** Called on the Swing event thread before a manual import begins.
+   *  A configured canonical sync forwards the same completed source as the timer.
+   *  Legacy manual imports retain their existing local-only behavior.
+   */
+  java.util.function.Function<ClientImportRunner.Result,String> manualForwarder() {
+    initialize();
+    if(!schedule.isArmed() || !settings.canonicalManualForwarding())
+      return null;
+    final MqttSettings snapshot=settings;
+    final long revision=generation;
+    return result -> forwardCompleted(result,snapshot,revision);
+  }
+
+  private String forwardCompleted(ClientImportRunner.Result result,MqttSettings snapshot,long revision) {
+    HomeAssistantMqttExport.afterImport(result.character,result.world,result.startedAt,snapshot,
+        ()->generation==revision);
+    return HomeAssistantMqttExport.getSummary();
+  }
+
   private void tick() {
     if(!initialized) return;
     if(schedule.isArmed()&&!schedule.isBusy()&&!ClientImportRunner.isBusy()&&
@@ -99,9 +118,7 @@ final class PeriodicSyncService {
         config.setEnabled(element,element!=ExtractableElement.ARCHIVE_GEAR);
       boolean started=ClientImportRunner.start(null,config,null,result -> {
         phase="Forwarding "+result.character+" to MQTT…";
-        HomeAssistantMqttExport.afterImport(result.character,result.world,result.startedAt,snapshot,
-            ()->generation==revision);
-        return HomeAssistantMqttExport.getSummary();
+        return forwardCompleted(result,snapshot,revision);
       },(result,forwarded)-> {
         schedule.finish(System.nanoTime());
         if(generation==revision) {

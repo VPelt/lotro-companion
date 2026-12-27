@@ -88,6 +88,11 @@ final class MqttSettings {
       throw new IllegalArgumentException("Canonical profile needs a valid approved crosswalk.");
   }
 
+  /** A manual import may forward only when the canonical route was explicitly enabled. */
+  boolean canonicalManualForwarding() {
+    return enabled && "canonical".equals(exportProfile) && canonical!=null;
+  }
+
   static boolean validIdentity(String character,String world) {
     return character!=null&&character.matches("[A-Za-z0-9]+")&&world!=null&&!world.trim().isEmpty();
   }
