@@ -20,6 +20,17 @@ final class MqttSessionCredentials {
     return env==null?new char[0]:env.toCharArray();
   }
 
+  /** Background JVM uses only the existing normal-user environment. Never GUI session memory. */
+  static char[] resolveBackground(MqttSettings settings) {
+    return resolveBackground(settings,()->System.getenv("LOTRO_MQTT_PASSWORD"));
+  }
+
+  static char[] resolveBackground(MqttSettings settings,java.util.function.Supplier<String> environment) {
+    if(settings.username.isEmpty()) return new char[0];
+    String env=environment.get();
+    return env==null?new char[0]:env.toCharArray();
+  }
+
   static synchronized void remember(MqttSettings settings,char[] candidate) {
     if(settings.username.isEmpty()) { forget(); return; }
     if(candidate.length==0&&hasSession(settings)) return;

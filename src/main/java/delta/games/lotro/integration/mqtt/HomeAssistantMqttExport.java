@@ -68,6 +68,20 @@ public final class HomeAssistantMqttExport {
   /** Forward only fresh files from the actual identity supplied by the normal importer. */
   static synchronized Attempt afterImport(String character,String world,long startedAt,MqttSettings expected,
                                            java.util.function.BooleanSupplier stillCurrent) {
+    return afterImport(character,world,startedAt,expected,stillCurrent,MqttSessionCredentials::resolve);
+  }
+
+  /** Future normal-user worker only. The caller must supply a positively proven live session
+   * guard that remains true for this completed import identity; no worker is enabled here.
+   */
+  static synchronized Attempt afterBackgroundImport(String character,String world,long startedAt,
+      MqttSettings expected,java.util.function.BooleanSupplier stillCurrent) {
+    return afterImport(character,world,startedAt,expected,stillCurrent,MqttSessionCredentials::resolveBackground);
+  }
+
+  private static Attempt afterImport(String character,String world,long startedAt,MqttSettings expected,
+      java.util.function.BooleanSupplier stillCurrent,
+      java.util.function.Function<MqttSettings,char[]> resolvePassword) {
     int[] published={0};
     Map<String,String> groupStatus=new LinkedHashMap<>();
     char[] password=new char[0];
@@ -152,7 +166,7 @@ public final class HomeAssistantMqttExport {
         report("Skipped","Synchronization stopped or settings changed; no publication.");
         return failed(Outcome.SKIPPED);
       }
-      password=MqttSessionCredentials.resolve(config);
+      password=resolvePassword.apply(config);
       if(canonical) {
         report("Forwarding…","Waiting for canonical writer confirmations on "+observations.size()+" observation(s).");
         try {
@@ -181,7 +195,7 @@ public final class HomeAssistantMqttExport {
         return failed(all?Outcome.PUBLISHED:Outcome.FAILED);
       }
       report("Publishing…","Publishing "+payloads.size()+" snapshot(s).");
-      MqttTransport.send(config,password,payloads,count->published[0]=count);
+      MqttTransport.send(config,password,payloads,stillCurrent,count->published[0]=count);
       int skipped=total-published[0];
       groupStatus.replaceAll((group,status)->"ready".equals(status)?"published":status);
       report(published[0]+"/"+total+" published","Published "+published[0]+"/"+total+

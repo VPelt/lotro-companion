@@ -28,6 +28,12 @@ final class MqttTransport {
   }
 
   static void send(MqttSettings settings,char[] password,Map<String,byte[]> messages,IntConsumer progress) throws Exception {
+    send(settings,password,messages,()->true,progress);
+  }
+
+  /** Keep original legacy topic, payload, QoS and retain semantics; stop before each send. */
+  static void send(MqttSettings settings,char[] password,Map<String,byte[]> messages,
+      BooleanSupplier stillCurrent,IntConsumer progress) throws Exception {
     settings.validateConnection();
     if(!settings.username.isEmpty()&&password.length==0)
       throw new MissingPasswordException();
@@ -45,9 +51,11 @@ final class MqttTransport {
     try {
       client=new MqttClient(settings.broker,"lotro-"+UUID.randomUUID().toString().substring(0,12),new MemoryPersistence());
       client.setTimeToWait(10000);
+      if(!stillCurrent.getAsBoolean()) throw new IllegalStateException("Synchronization stopped or changed");
       client.connect(options);
       int sent=0;
       for(Map.Entry<String,byte[]> message:messages.entrySet()) {
+        if(!stillCurrent.getAsBoolean()) throw new IllegalStateException("Synchronization stopped or changed");
         client.publish(message.getKey(),message.getValue(),1,true);
         progress.accept(++sent);
       }
