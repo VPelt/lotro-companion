@@ -1,6 +1,9 @@
 package delta.games.lotro.gui.clientImport;
 
+import java.io.File;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
@@ -8,11 +11,16 @@ import java.util.function.Function;
 import java.util.logging.Logger;
 import javax.swing.SwingUtilities;
 
+import delta.games.lotro.character.CharacterFile;
+import delta.games.lotro.character.CharacterSummary;
+import delta.games.lotro.character.io.xml.CharacterSummaryXMLParser;
 import delta.games.lotro.dat.data.DataFacade;
+import delta.games.lotro.memory.extraction.ExtractableElement;
 import delta.games.lotro.memory.extraction.MemoryExtractionSession;
 import delta.games.lotro.memory.extraction.extractors.MainExtractor;
 import delta.games.lotro.memory.extraction.session.ImportConfiguration;
 import delta.games.lotro.memory.extraction.session.ImportSession;
+import delta.games.lotro.memory.extraction.session.status.ExtractableElementStatus;
 import delta.games.lotro.memory.extraction.session.status.ImportStatus;
 import delta.games.lotro.memory.extraction.session.status.ImportStatusListener;
 import delta.games.lotro.memory.io.LotroProcessesManager;
@@ -32,14 +40,17 @@ public final class ClientImportRunner {
   public static final class Result {
     public final String character,world,error;
     public final long startedAt;
-    private Result(String character,String world,long startedAt,String error) {
+    // Internal diagnostic only; not part of any export or MQTT payload.
+    final NativeImportEvidence nativeEvidence;
+    private Result(String character,String world,long startedAt,String error,NativeImportEvidence nativeEvidence) {
       this.character=character;
       this.world=world;
       this.startedAt=startedAt;
       this.error=error;
+      this.nativeEvidence=nativeEvidence;
     }
     public boolean succeeded() { return error==null; }
-    static Result error(String message) { return new Result(null,null,0,message); }
+    static Result error(String message) { return new Result(null,null,0,message,null); }
   }
 
   /** A null selection requests fresh process discovery. Never guess between multiple clients. */
@@ -93,19 +104,54 @@ public final class ClientImportRunner {
     MemoryExtractionSession session=new MemoryExtractionSession(memory,facade);
     ImportSession importSession=new ImportSession(config);
     AtomicReference<String[]> completed=new AtomicReference<>();
+    NativeImportEvidence.Collector evidence=new NativeImportEvidence.Collector();
     importSession.getStatus().setListener(data -> {
       if(data.getImportStatus()==ImportStatus.FINISHED)
         completed.set(new String[]{data.getCharacterName(),data.getServer()});
       else completed.set(null);
+      // Snapshot the original callback statuses, without another import or memory access.
+      // Diagnostic failures must never change the normal importer/export behavior.
+      try {
+        long observedAt=System.currentTimeMillis();
+        Map<ExtractableElement,ExtractableElementStatus> groups=new EnumMap<>(ExtractableElement.class);
+        for(ExtractableElement element : new ExtractableElement[] {
+            ExtractableElement.QUESTS_STATUS,ExtractableElement.DEEDS_STATUS,
+            ExtractableElement.BAGS,ExtractableElement.OWN_VAULT,ExtractableElement.SHARED_VAULT}) {
+          groups.put(element,data.getExtractableElementStatus(element));
+        }
+        evidence.observe(data.getCharacterName(),data.getServer(),data.getImportStatus()==ImportStatus.FINISHED,
+            observedAt,groups);
+      } catch(RuntimeException|LinkageError diagnosticFailure) {
+        evidence.invalidate();
+      }
       if(progress!=null) progress.statusUpdate(data);
     });
     MainExtractor extractor=new MainExtractor(session,importSession);
     long startedAt=System.currentTimeMillis();
+    evidence.started(startedAt);
     extractor.doIt();
     String[] identity=completed.get();
     if(identity==null||identity[0]==null||identity[0].trim().isEmpty()||
         identity[1]==null||identity[1].trim().isEmpty())
       return Result.error("No completed character import; waiting/retrying.");
-    return new Result(identity[0],identity[1],startedAt,null);
+    NativeImportEvidence nativeEvidence=null;
+    try {
+      // The completed normal import selected this exact toon. Consult only its existing
+      // Companion summary (no new native extraction and no source XML changes).
+      CharacterFile toon=importSession.getData().getCurrentToon();
+      File summaryFile=toon!=null?new File(toon.getRootDir(),"summary.xml"):null;
+      // CharacterFile.getSummary() can create a missing summary; use the upstream
+      // read-only parser instead and require a summary refreshed by this import.
+      CharacterSummary summary=summaryFile!=null && summaryFile.isFile() &&
+          summaryFile.lastModified()>=startedAt
+          ?new CharacterSummaryXMLParser().parseXML(summaryFile):null;
+      if(summary!=null && summary.getId()!=null) {
+        nativeEvidence=evidence.snapshot(identity[0],identity[1],importSession.getData().getServer(),
+            summary.getName(),summary.getServer(),summary.getId().asPersistedString());
+      }
+    } catch(RuntimeException|LinkageError diagnosticFailure) {
+      // Fail closed on missing/conflicting identity, without affecting the existing Result.
+    }
+    return new Result(identity[0],identity[1],startedAt,null,nativeEvidence);
   }
 }
