@@ -4,6 +4,8 @@ import java.io.File;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
@@ -69,8 +71,9 @@ public final class ClientImportRunner {
       Result result=Result.error("Import failed.");
       String forwarded=null;
       try {
-        result=extract(selection,config,progress);
-        if(result.succeeded()&&afterImport!=null) forwarded=afterImport.apply(result);
+        Completed completed=runLocked(selection,config,progress,afterImport);
+        result=completed.result;
+        forwarded=completed.forwarded;
       } catch(Exception|LinkageError ex) {
         LOG.warning("Client import/sync failed ("+ex.getClass().getSimpleName()+")");
         if(result.succeeded()) forwarded="MQTT forwarding failed.";
@@ -87,6 +90,47 @@ public final class ClientImportRunner {
       BUSY.set(false);
       LOG.warning("Could not start import worker ("+ex.getClass().getSimpleName()+")");
       return false;
+    }
+  }
+
+  public record Completed(Result result,String forwarded) {}
+
+  /**
+   * Headless entry point. Identical normal importer and forwarding callback, no event
+   * thread and no GUI selection. Call only in the same ordinary user's context.
+   * The returned result is never itself evidence of a still-active live session.
+   */
+  public static Completed runHeadless(ImportConfiguration config,Function<Result,String> afterImport) {
+    if(!BUSY.compareAndSet(false,true)) return new Completed(Result.error("Another import is active."),null);
+    try {
+      return runLocked(null,config,null,afterImport);
+    } catch(Exception|LinkageError ex) {
+      LOG.warning("Headless import/sync failed ("+ex.getClass().getSimpleName()+")");
+      return new Completed(Result.error("Cannot import or forward the LOTRO client."),null);
+    } finally { BUSY.set(false); }
+  }
+
+  /** Retain the cross-process lease through optional forwarding; release before UI callback. */
+  private static Completed runLocked(LotroProcess selection,ImportConfiguration config,
+      ImportStatusListener progress,Function<Result,String> afterImport) throws Exception {
+    Optional<ImportLease> lease;
+    try { lease=ImportLease.tryAcquire(ImportLease.userPath()); }
+    catch(IOException ex) {
+      LOG.warning("Cannot acquire the Companion import lease.");
+      return new Completed(Result.error("Import lock unavailable."),null);
+    }
+    if(lease.isEmpty()) return new Completed(Result.error("Another Companion process is importing."),null);
+    try(ImportLease held=lease.get()) {
+      Result result=extract(selection,config,progress);
+      String forwarded=null;
+      if(result.succeeded()&&afterImport!=null) {
+        try { forwarded=afterImport.apply(result); }
+        catch(Exception|LinkageError ex) {
+          LOG.warning("MQTT forwarding failed ("+ex.getClass().getSimpleName()+")");
+          forwarded="MQTT forwarding failed.";
+        }
+      }
+      return new Completed(result,forwarded);
     }
   }
 
