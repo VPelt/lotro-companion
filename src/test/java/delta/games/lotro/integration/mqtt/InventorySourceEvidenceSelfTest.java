@@ -112,6 +112,15 @@ public final class InventorySourceEvidenceSelfTest {
     check(InventorySourceEvidence.draftExplicitPartial(ENABLED,"shared_bank",owner("char-a","shared_bank","other-account"),bytes(mismatched),bankPinned,START.plusSeconds(6),ZoneId.of("UTC"),16384).get("fact")==null,"wrong account withheld");
     var emptyPinned=new InventorySourceEvidence.ExplicitPartialProof(proof("char-a","personal_bank",EMPTY,"account-one",true,false,true),true,"5.30","24.12");
     check(InventorySourceEvidence.draftExplicitPartial(ENABLED,"personal_bank",owner("char-a","personal_bank","account-one"),bytes(EMPTY),emptyPinned,START.plusSeconds(6),ZoneId.of("UTC"),16384).get("fact")==null,"no explicit row means no fact, not confirmed empty");
+    // File change/unchanged content and a terminal-group indication do not
+    // discriminate a successful writer receipt from a failed/unobserved save.
+    // Even exact valid owner/time/hash and positive rows must fail at this gate.
+    for(String after:new String[]{BAGS,BAGS.replace("count='17'","count='99'")}) {
+      var digestOnly=proof("char-a","bags",after,"account-one",true,false,true);
+      var noReceipt=new InventorySourceEvidence.ExplicitPartialProof(digestOnly,false,"5.30","24.12");
+      check(InventorySourceEvidence.draftExplicitPartial(ENABLED,"bags",a,bytes(after),noReceipt,START.plusSeconds(6),ZoneId.of("UTC"),16384).get("fact")==null,
+          "changed or unchanged exact file bytes are not a successful save receipt");
+    }
     System.out.println("Inventory source evidence self-test passed.");
   }
 }
