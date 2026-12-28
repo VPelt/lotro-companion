@@ -65,7 +65,7 @@ public final class WindowsServiceHost {
         }
         status=new Winsvc.SERVICE_STATUS();
         report(Winsvc.SERVICE_START_PENDING,0,10000,1,WinError.ERROR_SUCCESS);
-        if(!loop.isStopping() && failure==0)
+        if(failure==0 && loop.mayRun())
           report(Winsvc.SERVICE_RUNNING,Winsvc.SERVICE_ACCEPT_STOP|Winsvc.SERVICE_ACCEPT_SHUTDOWN,0,0,WinError.ERROR_SUCCESS);
       }
       if(!loop.isStopping() && failure==0) loop.run();
