@@ -93,7 +93,16 @@ public final class ClientImportRunner {
     }
   }
 
-  public record Completed(Result result,String forwarded) {}
+  public static final class Completed {
+    private final Result result;
+    private final String forwarded;
+    public Completed(Result result,String forwarded) {
+      this.result=result;
+      this.forwarded=forwarded;
+    }
+    public Result result() { return result; }
+    public String forwarded() { return forwarded; }
+  }
 
   /**
    * Headless entry point. Identical normal importer and forwarding callback, no event
@@ -119,7 +128,7 @@ public final class ClientImportRunner {
       LOG.warning("Cannot acquire the Companion import lease.");
       return new Completed(Result.error("Import lock unavailable."),null);
     }
-    if(lease.isEmpty()) return new Completed(Result.error("Another Companion process is importing."),null);
+    if(!lease.isPresent()) return new Completed(Result.error("Another Companion process is importing."),null);
     try(ImportLease held=lease.get()) {
       Result result=extract(selection,config,progress);
       String forwarded=null;

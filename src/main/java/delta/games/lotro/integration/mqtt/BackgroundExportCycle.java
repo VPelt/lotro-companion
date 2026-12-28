@@ -9,15 +9,36 @@ import java.util.function.BooleanSupplier;
  * live session identity and existing snapshot/export implementation.
  */
 public final class BackgroundExportCycle {
-  public record Session(String world, String character, String instance) {
-    public Session {
-      if (world==null || world.isBlank() || character==null || character.isBlank()
-          || instance==null || instance.isBlank())
+  public static final class Session {
+    private final String world, character, instance;
+    public Session(String world, String character, String instance) {
+      if (blank(world) || blank(character) || blank(instance))
         throw new IllegalArgumentException("Unverified session");
+      this.world=world; this.character=character; this.instance=instance;
     }
+    private static boolean blank(String value) {
+      return value==null || value.codePoints().allMatch(Character::isWhitespace);
+    }
+    public String world() { return world; }
+    public String character() { return character; }
+    public String instance() { return instance; }
+    @Override public boolean equals(Object other) {
+      if(this==other) return true;
+      if(!(other instanceof Session)) return false;
+      Session s=(Session)other;
+      return world.equals(s.world)&&character.equals(s.character)&&instance.equals(s.instance);
+    }
+    @Override public int hashCode() { return Objects.hash(world,character,instance); }
   }
-  public record Capture(Session session, Object existingSnapshot) {
-    public Capture { Objects.requireNonNull(session); Objects.requireNonNull(existingSnapshot); }
+  public static final class Capture {
+    private final Session session;
+    private final Object existingSnapshot;
+    public Capture(Session session,Object existingSnapshot) {
+      this.session=Objects.requireNonNull(session);
+      this.existingSnapshot=Objects.requireNonNull(existingSnapshot);
+    }
+    public Session session() { return session; }
+    public Object existingSnapshot() { return existingSnapshot; }
   }
   public enum Outcome { PUBLISHED, NO_SESSION, CHANGED_SESSION, STOPPED, IMPORT_FAILED, MQTT_FAILED, INTERRUPTED }
   public enum PublishResult { CONFIRMED, RETRYABLE, REJECTED }
@@ -58,12 +79,12 @@ public final class BackgroundExportCycle {
   public Outcome run() {
     if(!running.getAsBoolean()) return Outcome.STOPPED;
     Optional<Session> s=source.current();
-    if(s.isEmpty()) return Outcome.NO_SESSION;
+    if(!s.isPresent()) return Outcome.NO_SESSION;
     Session expected=s.get();
     Optional<Capture> data=source.capture(expected);
     if(!running.getAsBoolean()) return Outcome.STOPPED;
     if(!same(expected)) return Outcome.CHANGED_SESSION;
-    if(data.isEmpty()) return Outcome.IMPORT_FAILED;
+    if(!data.isPresent()) return Outcome.IMPORT_FAILED;
     if(!data.get().session().equals(expected)) return Outcome.CHANGED_SESSION;
     Capture captured=data.get();
     BooleanSupplier allowed=()->running.getAsBoolean() && same(expected);
