@@ -82,6 +82,36 @@ public final class InventorySourceEvidenceSelfTest {
     try {draft("bags",a,BAGS.replace("count='17'","count='99'"),pa,16384);throw new AssertionError("digest mismatch accepted");}catch(IllegalArgumentException expected){}
     try {InventorySourceEvidence.parse("bags",bytes(BAGS.replace("index='13'","index='12'")));throw new AssertionError("duplicate bag slot accepted");}catch(IllegalArgumentException expected){}
     try {InventorySourceEvidence.parse("bags",bytes(BAGS.replace("0000000000000002","0000000000000001")));throw new AssertionError("duplicate instance accepted");}catch(IllegalArgumentException expected){}
+    // Source-only count>1 exception: exact same-session save and pinned extractors,
+    // but no independent singleton/all-recorded/complete proof.
+    var pPartial=proof("char-a","bags",BAGS,"account-one",true,false,false);
+    var pinned=new InventorySourceEvidence.ExplicitPartialProof(pPartial,true,"5.30","24.12");
+    var explicit=InventorySourceEvidence.draftExplicitPartial(ENABLED,"bags",a,bytes(BAGS),pinned,START.plusSeconds(6),ZoneId.of("UTC"),16384);
+    check(explicit.get("status").equals("partial")&&body(explicit).contains("\"quantity\":17")
+        &&!body(explicit).contains("\"quantity\":1,")&&!body(explicit).contains("0000000000000002")
+        &&body(explicit).contains("\"occupiedSlots\":null")&&body(explicit).contains("\"serializationConsistent\":false"),"explicit positive subset only");
+    check(draft("bags",a,BAGS,pPartial,16384).get("fact")==null,"normal gate still requires all recorded stacks");
+    var wrongVersion=new InventorySourceEvidence.ExplicitPartialProof(pPartial,true,"5.31","24.12");
+    var failedSave=new InventorySourceEvidence.ExplicitPartialProof(pPartial,false,"5.30","24.12");
+    for(var evidence:new InventorySourceEvidence.ExplicitPartialProof[]{wrongVersion,failedSave,null}) {
+      check(InventorySourceEvidence.draftExplicitPartial(ENABLED,"bags",a,bytes(BAGS),evidence,START.plusSeconds(6),ZoneId.of("UTC"),16384).get("fact")==null,"missing/wrong version or failed save withheld");
+    }
+    check(InventorySourceEvidence.draftExplicitPartial(Set.of(),"bags",a,bytes(BAGS),pinned,START.plusSeconds(6),ZoneId.of("UTC"),16384).get("fact")==null,"explicit path still disabled by default");
+    try{InventorySourceEvidence.draftExplicitPartial(ENABLED,"bags",b,bytes(BAGS),pinned,START.plusSeconds(6),ZoneId.of("UTC"),16384);throw new AssertionError("owner mismatch accepted");}catch(IllegalArgumentException expected){}
+    try{InventorySourceEvidence.draftExplicitPartial(ENABLED,"bags",a,bytes(BAGS.replace("count='17'","count='99'")),pinned,START.plusSeconds(6),ZoneId.of("UTC"),16384);throw new AssertionError("digest mismatch accepted");}catch(IllegalArgumentException expected){}
+    String single=BAGS.replace("count='17'","count='1'");
+    var onePinned=new InventorySourceEvidence.ExplicitPartialProof(proof("char-a","bags",single,"account-one",true,false,false),true,"5.30","24.12");
+    check(InventorySourceEvidence.draftExplicitPartial(ENABLED,"bags",a,bytes(single),onePinned,START.plusSeconds(6),ZoneId.of("UTC"),16384).get("fact")==null,"explicit or omitted singleton never an actual stack");
+    String mismatched=VAULT.replace("used='2'","used='4'");
+    var bankPinned=new InventorySourceEvidence.ExplicitPartialProof(proof("char-a","shared_bank",mismatched,"account-one",true,false,true),true,"5.30","24.12");
+    var sharedPartial=InventorySourceEvidence.draftExplicitPartial(ENABLED,"shared_bank",owner("char-a","shared_bank","account-one"),bytes(mismatched),bankPinned,START.plusSeconds(6),ZoneId.of("UTC"),16384);
+    check(sharedPartial.get("status").equals("partial")&&body(sharedPartial).contains("\"quantity\":3")
+        &&body(sharedPartial).contains("\"scope\":\"account\"")&&body(sharedPartial).contains("\"serializedOccupiedSlots\":4")
+        &&body(sharedPartial).contains("\"chestId\":1,\"serializedOrdinal\":0")&&body(sharedPartial).contains("\"capacity\":null")
+        &&!body(sharedPartial).contains("0000000000000012"),"mismatched shared bank remains partial and preserves provenance");
+    check(InventorySourceEvidence.draftExplicitPartial(ENABLED,"shared_bank",owner("char-a","shared_bank","other-account"),bytes(mismatched),bankPinned,START.plusSeconds(6),ZoneId.of("UTC"),16384).get("fact")==null,"wrong account withheld");
+    var emptyPinned=new InventorySourceEvidence.ExplicitPartialProof(proof("char-a","personal_bank",EMPTY,"account-one",true,false,true),true,"5.30","24.12");
+    check(InventorySourceEvidence.draftExplicitPartial(ENABLED,"personal_bank",owner("char-a","personal_bank","account-one"),bytes(EMPTY),emptyPinned,START.plusSeconds(6),ZoneId.of("UTC"),16384).get("fact")==null,"no explicit row means no fact, not confirmed empty");
     System.out.println("Inventory source evidence self-test passed.");
   }
 }

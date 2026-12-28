@@ -56,6 +56,16 @@ final class InventorySourceEvidence {
     }
   }
 
+  /** Internal proof supplied ONLY by the existing import integration when it can
+   * attest that this exact serialized capture was saved by the pinned extractor
+   * versions during a successful native group for the independently verified
+   * owner, world and capture interval. File mtime, XML status or DONE alone
+   * cannot establish this. No caller/route currently constructs this at runtime.
+   * The raw count>1 exception proves those rows only, not loaded/full coverage.
+   */
+  record ExplicitPartialProof(CaptureProof capture,boolean exactSaveSucceeded,
+      String extractorVersion,String coreVersion) {}
+
   /** Raw parse evidence never implies that the game loaded, observed, or completely enumerated storage. */
   static Map<String,Object> parse(String group,byte[] xml) throws Exception {
     if(!GROUPS.contains(group)||xml==null||xml.length>CompanionSnapshot.MAX_XML_BYTES)throw new IllegalArgumentException("Unsupported storage source");
@@ -172,13 +182,32 @@ final class InventorySourceEvidence {
    * zero-capacity default file; no inferred account linkage. The supplied profile defaults off.
    * D4b must admit this typed field/atomic snapshot before a reviewed transport is connected.
    */
-  @SuppressWarnings("unchecked")
   static Map<String,Object> draft(Set<String> enabledGroups,String group,Owner owner,byte[] xml,
       CaptureProof proof,Instant exported,ZoneId zone,int pageBytes) throws Exception {
+    return draftRows(enabledGroups,group,owner,xml,proof,exported,zone,pageBytes,false);
+  }
+
+  /** Source-only partial-row draft. The native 5.30 extractor uses literal
+   * fallback 1 when either bags Inventory_Quantity or bank
+   * Bank_Repository_Quantity is absent; pinned Core 24.12 serializes count
+   * only for >1. Thus exact saved explicit count >1 proves that individual
+   * quantity was not the fallback. No singleton or complete claim follows.
+   */
+  static Map<String,Object> draftExplicitPartial(Set<String> enabledGroups,String group,Owner owner,byte[] xml,
+      ExplicitPartialProof proof,Instant exported,ZoneId zone,int pageBytes) throws Exception {
+    if(proof==null||!proof.exactSaveSucceeded()||!"5.30".equals(proof.extractorVersion())
+        ||!"24.12".equals(proof.coreVersion()))
+      return object("status","unknown","reason","exact_pinned_save_unverified","fact",null);
+    return draftRows(enabledGroups,group,owner,xml,proof.capture(),exported,zone,pageBytes,true);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String,Object> draftRows(Set<String> enabledGroups,String group,Owner owner,byte[] xml,
+      CaptureProof proof,Instant exported,ZoneId zone,int pageBytes,boolean explicitOnly) throws Exception {
     if(!GROUPS.contains(group)||enabledGroups==null||!GROUPS.containsAll(enabledGroups)
         ||pageBytes<2048||pageBytes>128*1024)throw new IllegalArgumentException("Invalid staged profile");
     if(!enabledGroups.contains(group))return object("status","unknown","reason","disabled","fact",null);
-    if(proof==null||!proof.loaded()||!proof.allRecordedStacksPositiveAndExact())
+    if(proof==null||!proof.loaded()||(!explicitOnly&&!proof.allRecordedStacksPositiveAndExact()))
       return object("status","unknown","reason","native_capture_unverified_or_unloaded","fact",null);
     if(!group.equals(proof.group())||!owner.characterId().equals(proof.characterId())||
         !owner.worldId().equals(proof.worldId())||exported.isBefore(proof.captureEnd()))
@@ -189,14 +218,25 @@ final class InventorySourceEvidence {
     Map<String,Object> source=parse(group,xml);
     if(!source.get("sourceSha256").equals(proof.sourceSha256()))throw new IllegalArgumentException("Capture bytes mismatch");
     List<Map<String,Object>> rows=(List<Map<String,Object>>)source.get("rows");
+    if(explicitOnly) {
+      // Preserve source capacity/used diagnostics; never promote inferred
+      // or unidentified rows. Validator defines consistency against emitted
+      // rows; the independent full-container flag is always false here.
+      rows=new ArrayList<>(rows.stream().filter(row->row.get("itemId")!=null
+          &&"explicit".equals(row.get("serializedQuantityKind"))
+          &&((Long)row.get("serializedQuantity"))>1L).toList());
+      source.put("rows",rows);
+      Long max=(Long)source.get("serializedCapacity"),used=(Long)source.get("serializedOccupiedSlots");
+      source.put("serializationConsistent",max!=null&&max>0&&used!=null&&used<=max&&used==rows.size());
+    }
     boolean allIdentified=true;
     for(Map<String,Object> row:rows) {
       if(row.get("itemId")==null){allIdentified=false;continue;}
       row.put("quantity",row.get("serializedQuantity")); row.put("quantityStatus","known");
       // boundTo is a source-specific ID, NOT verified transferable/unbound status or another account.
     }
-    boolean complete=proof.entireContainerCaptured()&&Boolean.TRUE.equals(source.get("serializationConsistent"))&&allIdentified;
-    if(rows.isEmpty()&&!complete)return object("status","unknown","reason","empty_not_proven","fact",null);
+    boolean complete=!explicitOnly&&proof.entireContainerCaptured()&&Boolean.TRUE.equals(source.get("serializationConsistent"))&&allIdentified;
+    if(rows.isEmpty()&&!complete)return object("status","unknown","reason",explicitOnly?"no_verified_explicit_stack":"empty_not_proven","fact",null);
     String coverage=complete?"complete":"partial";
     source.put("coverage",coverage);
     source.put("worldId",owner.worldId());
@@ -208,7 +248,7 @@ final class InventorySourceEvidence {
         "status","known","value",source,"observedAt",null,"observationNotBefore",proof.captureStart().toString(),
         "observationNotAfter",proof.captureEnd().toString(),"importedAt",exported.toString(),
         "source",object("kind","companion","recordId",proof.sourceSha256()+":"+group,"revision",proof.sourceSha256(),
-            "evidence","attested native positive stack capture "+proof.evidenceId()+"; "+coverage+" scope; source bytes sha256="+proof.sourceSha256()),
+            "evidence",(explicitOnly?"attested exact native saved explicit count>1 subset ":"attested native positive stack capture ")+proof.evidenceId()+"; "+coverage+" scope; source bytes sha256="+proof.sourceSha256()),
         "coverage",object("state","partial")); // one field, snapshot completeness is typed inside value
     String date=proof.captureStart().atZone(zone).toLocalDate().toString();
     if(date.equals(proof.captureEnd().atZone(zone).toLocalDate().toString())) {
