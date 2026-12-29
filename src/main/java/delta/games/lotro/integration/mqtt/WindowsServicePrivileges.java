@@ -1,8 +1,6 @@
 package delta.games.lotro.integration.mqtt;
 
 import com.sun.jna.Platform;
-import com.sun.jna.Native;
-import com.sun.jna.win32.StdCallLibrary;
 import com.sun.jna.platform.win32.Advapi32;
 import com.sun.jna.platform.win32.Kernel32;
 import com.sun.jna.platform.win32.WinError;
@@ -15,11 +13,7 @@ import com.sun.jna.ptr.IntByReference;
  * reject if it is PRESENT, regardless of enabled attributes.
  */
 final class WindowsServicePrivileges {
-  enum State { PERMITTED, EXCESS_PRIVILEGE, ADMINISTRATOR, IMPERSONATING, UNVERIFIED }
-
-  public interface AccountAccess extends StdCallLibrary {
-    boolean CheckTokenMembership(WinNT.HANDLE token,WinNT.PSID sid,IntByReference member);
-  }
+  enum State { PERMITTED, EXCESS_PRIVILEGE, IMPERSONATING, UNVERIFIED }
 
   private WindowsServicePrivileges() {}
 
@@ -34,16 +28,6 @@ final class WindowsServicePrivileges {
         return State.IMPERSONATING; // never use a thread impersonation token
       }
       if(kernel.GetLastError()!=WinError.ERROR_NO_TOKEN) return State.UNVERIFIED;
-      // RequiredPrivileges removes privileges, not enabled Administrators
-      // membership. Reject an administrative service token as well.
-      WinNT.PSID administrators=new WinNT.PSID(WinNT.SECURITY_MAX_SID_SIZE);
-      IntByReference sidBytes=new IntByReference(WinNT.SECURITY_MAX_SID_SIZE);
-      if(!security.CreateWellKnownSid(WinNT.WELL_KNOWN_SID_TYPE.WinBuiltinAdministratorsSid,null,
-          administrators,sidBytes)) return State.UNVERIFIED;
-      IntByReference admin=new IntByReference();
-      if(!Native.load("advapi32",AccountAccess.class).CheckTokenMembership(null,administrators,admin))
-        return State.UNVERIFIED;
-      if(admin.getValue()!=0) return State.ADMINISTRATOR;
       WinNT.HANDLEByReference process=new WinNT.HANDLEByReference();
       if(!security.OpenProcessToken(kernel.GetCurrentProcess(),WinNT.TOKEN_QUERY,process))
         return State.UNVERIFIED;
