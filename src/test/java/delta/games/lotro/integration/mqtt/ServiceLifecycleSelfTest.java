@@ -67,6 +67,15 @@ public final class ServiceLifecycleSelfTest {
     ServiceLifecycle.Result unavailable=lifecycle.setEnabled(true);
     req(unavailable.persisted && !unavailable.confirmed() && current[0].enabled,"desired intent retained on unavailable SCM");
     req(unavailable.request==ServiceControl.Request.UNAVAILABLE,"unavailable request is surfaced");
+    operations.clear();
+    response[0]=ServiceControl.Request.ACCEPTED;
+    ServiceLifecycle.Result queued=lifecycle.applyPersisted(current[0]);
+    req(queued.persisted && operations.equals(Arrays.asList("load","request:START","query")),
+        "dialog already persisted: native request without duplicate save");
+    operations.clear();
+    ServiceLifecycle.Result stale=lifecycle.applyPersisted(current[0].withEnabled(false));
+    req(!stale.persisted && stale.request==null && operations.equals(Arrays.asList("load","query")),
+        "superseded GUI state never requests SCM");
     System.out.println("ServiceLifecycle: persistence ordering, independent state, failure and passive observation passed");
   }
 }
