@@ -46,9 +46,8 @@ public final class MqttSyncPanel extends JPanel {
   private void refresh() {
     status.setText("MQTT sync: "+service.status());
     status.setToolTipText(service.details());
-    toggle.setText(service.isEnabled()?"Stop sync":"Start sync");
-    // Let the current import finish before offering start again after a stop.
-    toggle.setEnabled(service.isEnabled()||!service.isBusy());
+    toggle.setText(service.toggleLabel());
+    toggle.setEnabled(service.canToggle());
   }
 
   public void dispose() {
