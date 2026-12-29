@@ -76,7 +76,8 @@ public final class HomeAssistantMqttExport {
    */
   static synchronized Attempt afterBackgroundImport(String character,String world,long startedAt,
       MqttSettings expected,java.util.function.BooleanSupplier stillCurrent) {
-    return afterImport(character,world,startedAt,expected,stillCurrent,MqttSessionCredentials::resolveBackground,true);
+    return afterImport(character,world,startedAt,expected,
+        ServiceRunIntent.captureGuard(expected,stillCurrent),MqttSessionCredentials::resolveBackground,true);
   }
 
   private static Attempt afterImport(String character,String world,long startedAt,MqttSettings expected,
