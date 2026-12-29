@@ -91,3 +91,46 @@ The authentic installed 6.9 API supplies a positive in-world check through fresh
 4. Actual SCM auto-start uses the existing persisted enabled intent: owner previously active → service resumes; owner explicitly stopped → no export and service exits stopped. GUI closure alone changes no intent. Test once in-world, at selection/logout, and on the next active character, including ordinary current profile and confirmed existing MQTT forwarding. If source unavailable, no character export. No new settings, no admin service runtime, no real install before normal-only source and one coherent owner review.
 
 The owner may perform installation with admin rights once this app is ready. This source-only work intentionally does not generate an installer or service command that would register an incomplete/unverified executable, does not disable the running interactive GUI timer, and does not claim #4 deployed.
+
+
+## SVC10 — complete service candidate and owner installation path (29 December)
+
+**This section supersedes the earlier missing-native-source and unconnected-GUI blockers above.** The supported, simpler Windows SCM route is now used: one own-process service with RequiredPrivileges set only to SeChangeNotifyPrivilege. Microsoft documents that SCM removes other privileges at process creation, and AdjustTokenPrivileges cannot add a privilege absent from the token. The existing native 6.9 library's private fallback attempts only to enable SeDebugPrivilege in its current process token, ignores the result and repeats the identical ordinary OpenProcess(1040) request. With the privilege absent it cannot gain debug access (ERROR_NOT_ALL_ASSIGNED can be returned despite a successful API boolean). Ordinary access is still checked by Windows. No library binary modification, new process-memory route, service worker process, runtime privilege grant or credential copy.
+
+The service host verifies the **actual** process token using read-only TOKEN_QUERY once before any native source call; it refuses any extra present privilege, even disabled, refuses an impersonating thread, and fails closed on unknown token data. It then verifies expected ordinary user profile and the existing Companion runtime directory before reporting RUNNING. The same normal Windows account is preserved; RequiredPrivileges is not a group-membership filter, so existing account group/ACL rights remain those of Windows service logon. If those rights are materially different from expected, stop and review the service account rather than granting more privileges. No new account or extra group check is imposed.
+
+`WindowsServiceExport` is the direct JVM entry for the dedicated SCM service. `NativeServiceExportCycle` discovers all clients via the existing `WinInterface.findAllLotroProcesses` API and requires exactly one; normal summary data must identify a non-login main entity and native local-player avatar, plus existing name/world contract. On each actual cycle the same native process/entity/name/world must remain valid, including under the shared import lease before extraction and before sends. An observed logout/change/ambiguity invalidates the capture; no stale previous character, missing-session export or immediate extra run on switch. The service calls the existing synchronous `ClientImportRunner.runHeadless` with that verified selection and holds the shared cross-JVM lease through existing export forwarding. Native handles close. Existing canonical per-message ACK retry is retained; background-only initial connection failure can retry once after 3 seconds for transient broker/connect/timeout cases, never after whole-batch partial publication, never for auth/TLS failure, and guarded by current identity and desired state. The original XML/legacy/canonical payload formats and existing normal interactive manual import path are preserved. No new credentials/settings: service environment takes precedence exactly as the GUI launcher, including explicitly empty values, and the same existing .env.local is used as fallback only when the variable is missing. The file is never copied, rewritten or printed.
+
+Existing app controls now switch automatically: on initially proven SCM absence the ordinary GUI periodic timer remains; on installed service or unresolved SCM state it cannot compete. Existing settings dialog and top-level toggle persist desired intent then request native SCM Start/Stop asynchronously, display actual observed state, keep service interval fixed 15 minutes, and do not stop SCM on GUI closure. A queued stale settings change cannot control the service. Manual import remains available and uses the same shared lease.
+
+### Owner-run installation (one coherent app review)
+
+On Voyager, first review and pull/check out `feature/windows-background-service` yourself in VS Code; do not overwrite local edits. These instructions are for the completed source candidate after owner review, not actions already executed here. Normal runtime and administrator-only installation were approved on 29 Dec. Use normal PowerShell in the existing Companion checkout to build the service artifact, reusing the existing cached Paho dependency:
+
+```powershell
+cd 'C:\Gaming\LotRO Companion'
+java tools/RunFromSource.java --build-service --paho 'target\local-dev\org.eclipse.paho.client.mqttv3-1.2.5.jar'
+```
+
+The build produces a versioned `target/local-dev/service-...` package and prints its exact path. It leaves service registration unchanged, copies only application resources, uses the existing runtime/JARs/data and the existing .env.local path (not its contents). The direct Java argfile sets matching user.dir, verified runtime directory, expected home and existing local env-file path; no user.home override, copied password or secondary launcher. Do not remove the service package while installed.
+
+Close the existing GUI (no active import). Open PowerShell as administrator, cd to the same checkout, and run the one-time installer with the **actual printed** package path:
+
+```powershell
+.\tools\InstallWindowsService.ps1 -PackageDirectory '<printed service package path>'
+```
+
+The installer prompts in Windows for the same normal Companion account password (not in chat or command line), registers exactly LotroCompanionExport pointing to the direct JVM and scopes RequiredPrivileges + GUI service query/start/stop rights. It will not overwrite a registered service, does not start the new service, and sets automatic start only after configuration succeeds. If Windows reports missing Log on as a service right, resolve only that normal account's service logon through the ordinary Windows admin flow; no runtime debug privilege or alternate worker. Existing persisted intent determines whether the service should run after Windows reboot.
+
+Open the reviewed GUI normally, confirm status Windows service stopped, choose Start service, then close GUI. Verify actual same-account/profile/ordinary token and one in-world import/export; log out (selection screen) and observe no export; log in another character and see its next normal export. Verify Start/Stop after GUI reopen and stop persists across reboot. The password stays in existing configuration and Windows SCM. No new UI settings, no incomplete service installation, no GitHub Actions.
+
+### Acceptance evidence
+
+Before Voyager disconnected, actual JDK17 `--release 8` compiled the native service entry, normal importer/export integration and previously scoped tests against the installed 6.9/JNA/Paho libraries in isolated directories. Nineteen cycle scenarios, five retry-classification assertions, nine native identity assertions and lifecycle/persisted-state checks passed. The native token query was executed read-only on the isolated ordinary test JVM and returned EXCESS_PRIVILEGE (expected non-SCM/unrestricted token), six synthetic token assertions passed. No actual privilege modification or game/SCM/MQTT calls. The subsequent GUI ownership wiring, existing env fallback, runtime-directory verification and installer/build packaging source were reviewed and committed after Voyager disconnected; final whole-app build, GUI/SCM runtime and installer acceptance are pending. It is not yet a verified installed service.
+
+Primary OS references:
+- [SCM required privileges](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_required_privileges_infow)
+- [AdjustTokenPrivileges](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-adjusttokenprivileges)
+- [GetTokenInformation](https://learn.microsoft.com/en-us/windows/desktop/api/securitybaseapi/nf-securitybaseapi-gettokeninformation)
+- [New-Service administrative registration](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/new-service)
+- [Configuring a Service Using SC](https://learn.microsoft.com/en-us/windows/desktop/services/configuring-a-service-using-sc)
