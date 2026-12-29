@@ -28,7 +28,15 @@ diff --git a/src/main/java/delta/games/lotro/extractors/storage/VaultDataExtract
  import delta.games.lotro.character.storage.vaults.Chest;
  import delta.games.lotro.character.storage.vaults.Vault;
  import delta.games.lotro.common.id.InternalGameId;
-@@ -80,6 +81,7 @@
+@@ -68,6 +69,7 @@
+       CountedItem<ItemInstance<? extends Item>> countedItemInstance=decodeVaultItem(vaultItem);
+       if (countedItemInstance==null)
+       {
++        NormalImportDecodedObserver.vaultSkipped(vaultItem);
+         continue;
+       }
+       PropertiesSet vaultProps=vaultItem.getProps();
+@@ -80,6 +82,7 @@
          ret.addChest(chest);
        }
        chest.addItem(countedItemInstance);
@@ -59,7 +67,7 @@ diff --git a/src/main/java/delta/games/lotro/extractors/evidence/NormalImportDec
 new file mode 100644
 --- /dev/null
 +++ b/src/main/java/delta/games/lotro/extractors/evidence/NormalImportDecodedObserver.java
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,170 @@
 +package delta.games.lotro.extractors.evidence;
 +
 +import java.util.ArrayList;
@@ -68,6 +76,7 @@ new file mode 100644
 +import java.util.List;
 +
 +import delta.games.lotro.character.status.achievables.ObjectiveConditionStatus;
++import delta.games.lotro.common.id.InternalGameId;
 +import delta.games.lotro.dat.data.PropertiesSet;
 +import delta.games.lotro.dat.data.bank.VaultItemDescriptor;
 +import delta.games.lotro.dat.wlib.ClassInstance;
@@ -201,6 +210,19 @@ new file mode 100644
 +      s.add(new StorageEvent(s.group,item.getIdentifier(),null,rawChestId,input.getBankType(),
 +          instance(item),input.getOwnerIID(),props.hasProperty("Bank_Repository_Quantity"),
 +          raw instanceof Integer&&output.getQuantity()==((Integer)raw).intValue()?(Integer)raw:null));
++    } catch(RuntimeException|LinkageError failure) { s.invalidate(); }
++  }
++
++  /** Preserve an unresolved descriptor's native instance locus for duplicate
++   * detection. It deliberately has no positive quantity or item definition.
++   * Never suppress an unresolved duplicate by dropping it before filtering. */
++  public static void vaultSkipped(VaultItemDescriptor input) {
++    Scope s=ACTIVE.get();
++    if(s==null||s.invalid||(s.group!=Group.OWN_VAULT&&s.group!=Group.SHARED_VAULT))return;
++    try {
++      String iid=new InternalGameId(input.getItemIID()).asPersistedString();
++      s.add(new StorageEvent(s.group,0,null,null,input.getBankType(),
++          iid,input.getOwnerIID(),false,null));
 +    } catch(RuntimeException|LinkageError failure) { s.invalidate(); }
 +  }
 +

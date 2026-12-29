@@ -41,6 +41,14 @@ final class DirectDecodedInventoryDraftSelfTest {
     List<?> bankValue=(List<?>)((Map<?,?>)((Map<?,?>)bankDraft.get("fact")).get("value")).get("rows");
     check(bankValue.size()==1,"foreign owner excluded");
     check(((Map<?,?>)((Map<?,?>)bankValue.get(0)).get("location")).get("serializedOrdinal")==null,"no fictitious physical slot");
+    List<DirectDecodedInventoryDraft.Row> skippedDuplicate=List.of(
+       new DirectDecodedInventoryDraft.Row("00000007","0000000000000007",null,1,charId,true,4),
+       new DirectDecodedInventoryDraft.Row("00000000","0000000000000007",null,null,charId,false,null),
+       new DirectDecodedInventoryDraft.Row("00000008","0000000000000008",null,1,charId,true,2));
+    Map<String,Object> duplicateDraft=DirectDecodedInventoryDraft.draft(Set.of("personal_bank"),"personal_bank",bank,bankProof,skippedDuplicate,end,zone);
+    List<?> remaining=(List<?>)((Map<?,?>)((Map<?,?>)duplicateDraft.get("fact")).get("value")).get("rows");
+    check(remaining.size()==1&&"00000008".equals(((Map<?,?>)remaining.get(0)).get("itemId")),
+        "unresolved descriptor with duplicate IID withholds locus, unrelated positive survives");
     System.out.println("DirectDecodedInventoryDraftSelfTest OK");
   }
 }
