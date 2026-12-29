@@ -22,6 +22,7 @@ public final class WindowsServiceHost {
   private static final int STOP_WAIT_HINT_MS=60000;
   private final String serviceName;
   private final SingleProcessServiceLoop loop;
+  private final Runnable startup;
   private final AtomicBoolean entered=new AtomicBoolean();
   private final Object statusLock=new Object();
   private final Winsvc.SERVICE_MAIN_FUNCTION serviceMain=this::serviceMain;
@@ -31,10 +32,15 @@ public final class WindowsServiceHost {
   private volatile int failure;
 
   public WindowsServiceHost(String serviceName, SingleProcessServiceLoop loop) {
+    this(serviceName,loop,()->{});
+  }
+
+  WindowsServiceHost(String serviceName,SingleProcessServiceLoop loop,Runnable startup) {
     if(serviceName==null || !serviceName.matches("[A-Za-z0-9._-]{1,128}"))
       throw new IllegalArgumentException("Invalid service name");
     this.serviceName=serviceName;
     this.loop=Objects.requireNonNull(loop);
+    this.startup=Objects.requireNonNull(startup);
   }
 
   /** Called by the dedicated service-mode entry point; no console fallback. */
@@ -73,8 +79,10 @@ public final class WindowsServiceHost {
             loop.requestStop();
           }
         }
-        if(failure==0 && loop.mayRun())
-          report(Winsvc.SERVICE_RUNNING,Winsvc.SERVICE_ACCEPT_STOP|Winsvc.SERVICE_ACCEPT_SHUTDOWN,0,0,WinError.ERROR_SUCCESS);
+        if(failure==0 && loop.mayRun()) {
+          startup.run();
+          if(!loop.isStopping()) report(Winsvc.SERVICE_RUNNING,Winsvc.SERVICE_ACCEPT_STOP|Winsvc.SERVICE_ACCEPT_SHUTDOWN,0,0,WinError.ERROR_SUCCESS);
+        }
       }
       if(!loop.isStopping() && failure==0) loop.run();
     } catch(RuntimeException|LinkageError failureInService) {
