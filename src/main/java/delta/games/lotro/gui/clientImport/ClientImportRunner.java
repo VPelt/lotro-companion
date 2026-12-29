@@ -110,9 +110,16 @@ public final class ClientImportRunner {
    * The returned result is never itself evidence of a still-active live session.
    */
   public static Completed runHeadless(ImportConfiguration config,Function<Result,String> afterImport) {
+    return runHeadless(null,config,()->true,afterImport);
+  }
+
+  /** Service-owned selection and live identity guard, evaluated under the existing import lease. */
+  public static Completed runHeadless(LotroProcess selection,ImportConfiguration config,
+      java.util.function.BooleanSupplier beforeImport,Function<Result,String> afterImport) {
+    java.util.Objects.requireNonNull(beforeImport);
     if(!BUSY.compareAndSet(false,true)) return new Completed(Result.error("Another import is active."),null);
     try {
-      return runLocked(null,config,null,afterImport);
+      return runLocked(selection,config,null,beforeImport,afterImport);
     } catch(Exception|LinkageError ex) {
       LOG.warning("Headless import/sync failed ("+ex.getClass().getSimpleName()+")");
       return new Completed(Result.error("Cannot import or forward the LOTRO client."),null);
@@ -122,6 +129,12 @@ public final class ClientImportRunner {
   /** Retain the cross-process lease through optional forwarding; release before UI callback. */
   private static Completed runLocked(LotroProcess selection,ImportConfiguration config,
       ImportStatusListener progress,Function<Result,String> afterImport) throws Exception {
+    return runLocked(selection,config,progress,()->true,afterImport);
+  }
+
+  private static Completed runLocked(LotroProcess selection,ImportConfiguration config,
+      ImportStatusListener progress,java.util.function.BooleanSupplier beforeImport,
+      Function<Result,String> afterImport) throws Exception {
     Optional<ImportLease> lease;
     try { lease=ImportLease.tryAcquire(ImportLease.userPath()); }
     catch(IOException ex) {
@@ -130,6 +143,7 @@ public final class ClientImportRunner {
     }
     if(!lease.isPresent()) return new Completed(Result.error("Another Companion process is importing."),null);
     try(ImportLease held=lease.get()) {
+      if(!beforeImport.getAsBoolean()) return new Completed(Result.error("Live character unavailable or synchronization stopped."),null);
       Result result=extract(selection,config,progress);
       String forwarded=null;
       if(result.succeeded()&&afterImport!=null) {
@@ -153,58 +167,60 @@ public final class ClientImportRunner {
       if(process==null) return Result.error("Multiple LOTRO clients; waiting for one.");
     }
     WinInterface memory=new WinInterface();
-    if(!memory.start(process)) return Result.error("Waiting for an accessible LOTRO client.");
-    MemoryExtractionSession session=new MemoryExtractionSession(memory,facade);
-    ImportSession importSession=new ImportSession(config);
-    AtomicReference<String[]> completed=new AtomicReference<>();
-    NativeImportEvidence.Collector evidence=new NativeImportEvidence.Collector();
-    importSession.getStatus().setListener(data -> {
-      if(data.getImportStatus()==ImportStatus.FINISHED)
-        completed.set(new String[]{data.getCharacterName(),data.getServer()});
-      else completed.set(null);
-      // Snapshot the original callback statuses, without another import or memory access.
-      // Diagnostic failures must never change the normal importer/export behavior.
-      try {
-        long observedAt=System.currentTimeMillis();
-        Map<ExtractableElement,ExtractableElementStatus> groups=new EnumMap<>(ExtractableElement.class);
-        for(ExtractableElement element : new ExtractableElement[] {
-            ExtractableElement.QUESTS_STATUS,ExtractableElement.DEEDS_STATUS,
-            ExtractableElement.BAGS,ExtractableElement.OWN_VAULT,ExtractableElement.SHARED_VAULT}) {
-          groups.put(element,data.getExtractableElementStatus(element));
-        }
-        evidence.observe(data.getCharacterName(),data.getServer(),data.getImportStatus()==ImportStatus.FINISHED,
-            observedAt,groups);
-      } catch(RuntimeException|LinkageError diagnosticFailure) {
-        evidence.invalidate();
-      }
-      if(progress!=null) progress.statusUpdate(data);
-    });
-    MainExtractor extractor=new MainExtractor(session,importSession);
-    long startedAt=System.currentTimeMillis();
-    evidence.started(startedAt);
-    extractor.doIt();
-    String[] identity=completed.get();
-    if(identity==null||identity[0]==null||identity[0].trim().isEmpty()||
-        identity[1]==null||identity[1].trim().isEmpty())
-      return Result.error("No completed character import; waiting/retrying.");
-    NativeImportEvidence nativeEvidence=null;
     try {
-      // The completed normal import selected this exact toon. Consult only its existing
-      // Companion summary (no new native extraction and no source XML changes).
-      CharacterFile toon=importSession.getData().getCurrentToon();
-      File summaryFile=toon!=null?new File(toon.getRootDir(),"summary.xml"):null;
-      // CharacterFile.getSummary() can create a missing summary; use the upstream
-      // read-only parser instead and require a summary refreshed by this import.
-      CharacterSummary summary=summaryFile!=null && summaryFile.isFile() &&
-          summaryFile.lastModified()>=startedAt
-          ?new CharacterSummaryXMLParser().parseXML(summaryFile):null;
-      if(summary!=null && summary.getId()!=null) {
-        nativeEvidence=evidence.snapshot(identity[0],identity[1],importSession.getData().getServer(),
-            summary.getName(),summary.getServer(),summary.getId().asPersistedString());
+      if(!memory.start(process)) return Result.error("Waiting for an accessible LOTRO client.");
+      MemoryExtractionSession session=new MemoryExtractionSession(memory,facade);
+      ImportSession importSession=new ImportSession(config);
+      AtomicReference<String[]> completed=new AtomicReference<>();
+      NativeImportEvidence.Collector evidence=new NativeImportEvidence.Collector();
+      importSession.getStatus().setListener(data -> {
+        if(data.getImportStatus()==ImportStatus.FINISHED)
+          completed.set(new String[]{data.getCharacterName(),data.getServer()});
+        else completed.set(null);
+        // Snapshot the original callback statuses, without another import or memory access.
+        // Diagnostic failures must never change the normal importer/export behavior.
+        try {
+          long observedAt=System.currentTimeMillis();
+          Map<ExtractableElement,ExtractableElementStatus> groups=new EnumMap<>(ExtractableElement.class);
+          for(ExtractableElement element : new ExtractableElement[] {
+              ExtractableElement.QUESTS_STATUS,ExtractableElement.DEEDS_STATUS,
+              ExtractableElement.BAGS,ExtractableElement.OWN_VAULT,ExtractableElement.SHARED_VAULT}) {
+            groups.put(element,data.getExtractableElementStatus(element));
+          }
+          evidence.observe(data.getCharacterName(),data.getServer(),data.getImportStatus()==ImportStatus.FINISHED,
+              observedAt,groups);
+        } catch(RuntimeException|LinkageError diagnosticFailure) {
+          evidence.invalidate();
+        }
+        if(progress!=null) progress.statusUpdate(data);
+      });
+      MainExtractor extractor=new MainExtractor(session,importSession);
+      long startedAt=System.currentTimeMillis();
+      evidence.started(startedAt);
+      extractor.doIt();
+      String[] identity=completed.get();
+      if(identity==null||identity[0]==null||identity[0].trim().isEmpty()||
+          identity[1]==null||identity[1].trim().isEmpty())
+        return Result.error("No completed character import; waiting/retrying.");
+      NativeImportEvidence nativeEvidence=null;
+      try {
+        // The completed normal import selected this exact toon. Consult only its existing
+        // Companion summary (no new native extraction and no source XML changes).
+        CharacterFile toon=importSession.getData().getCurrentToon();
+        File summaryFile=toon!=null?new File(toon.getRootDir(),"summary.xml"):null;
+        // CharacterFile.getSummary() can create a missing summary; use the upstream
+        // read-only parser instead and require a summary refreshed by this import.
+        CharacterSummary summary=summaryFile!=null && summaryFile.isFile() &&
+            summaryFile.lastModified()>=startedAt
+            ?new CharacterSummaryXMLParser().parseXML(summaryFile):null;
+        if(summary!=null && summary.getId()!=null) {
+          nativeEvidence=evidence.snapshot(identity[0],identity[1],importSession.getData().getServer(),
+              summary.getName(),summary.getServer(),summary.getId().asPersistedString());
+        }
+      } catch(RuntimeException|LinkageError diagnosticFailure) {
+        // Fail closed on missing/conflicting identity, without affecting the existing Result.
       }
-    } catch(RuntimeException|LinkageError diagnosticFailure) {
-      // Fail closed on missing/conflicting identity, without affecting the existing Result.
-    }
-    return new Result(identity[0],identity[1],startedAt,null,nativeEvidence);
+      return new Result(identity[0],identity[1],startedAt,null,nativeEvidence);
+    } finally { memory.dispose(); }
   }
 }
