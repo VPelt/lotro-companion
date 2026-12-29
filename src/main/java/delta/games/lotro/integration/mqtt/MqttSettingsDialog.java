@@ -68,6 +68,7 @@ public final class MqttSettingsDialog {
     private final JTextField username=new JTextField(24);
     private final JPasswordField password=new JPasswordField(24);
     private final JComboBox<Integer> interval=new JComboBox<>();
+    private final boolean serviceOwned=PeriodicSyncService.getInstance().isServiceOwned();
     private final JComboBox<String> profile=new JComboBox<>(new String[]{"legacy","canonical"});
     private final JTextArea characterHint=hintArea();
     private final JTextArea securityHint=hintArea();
@@ -101,7 +102,7 @@ public final class MqttSettingsDialog {
       broker.setText(settings.broker);
       username.setText(settings.username);
       for(int minutes:MqttSettings.INTERVALS) interval.addItem(minutes);
-      interval.setSelectedItem(settings.intervalMinutes);
+      interval.setSelectedItem(serviceOwned?SingleProcessServiceLoop.INTERVAL_MINUTES:settings.intervalMinutes);
       characterHint.setText("Automatically detects the character in the running LOTRO client. If several clients are open, waits instead of guessing.");
 
       JPanel content=new JPanel();
@@ -116,7 +117,7 @@ public final class MqttSettingsDialog {
       content.add(Box.createVerticalStrut(10));
 
       JPanel target=section("Periodic import");
-      row(target,0,"Interval (minutes)",interval);
+      row(target,0,serviceOwned?"Service interval (minutes)":"Interval (minutes)",interval);
       row(target,1,"Character",characterHint);
       row(target,2,"Export scope",extended);
       row(target,3,"",scopeHint);
@@ -274,6 +275,7 @@ public final class MqttSettingsDialog {
 
     private void setBusy(boolean busy) {
       for(JComponent component:inputs) component.setEnabled(!busy);
+      if(serviceOwned) interval.setEnabled(false);
       test.setEnabled(!busy);
       details.setEnabled(!busy);
       save.setEnabled(!busy);
