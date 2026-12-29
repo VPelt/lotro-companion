@@ -66,6 +66,15 @@ final class MqttTransport {
   /** True business acceptance, not MQTT PUBACK. Only non-retained observations. */
   static void sendCanonical(MqttSettings settings,char[] password,List<CanonicalObservation> messages,
       BooleanSupplier stillCurrent,java.util.function.BiConsumer<Integer,String> progress) throws Exception {
+    List<CanonicalTransmission> logical=new java.util.ArrayList<>(messages.size());
+    for(CanonicalObservation observation:messages) logical.add(CanonicalTransmission.single(observation));
+    sendCanonicalTransmissions(settings,password,logical,stillCurrent,progress);
+  }
+
+  /** Send all packets of one logical observation before awaiting its single application ACK.
+   * Reuses the normal canonical broker, session, authentication and dispositions. */
+  static void sendCanonicalTransmissions(MqttSettings settings,char[] password,List<CanonicalTransmission> messages,
+      BooleanSupplier stillCurrent,java.util.function.BiConsumer<Integer,String> progress) throws Exception {
     settings.validateSync();
     if(!settings.exportProfile.equals("canonical")) throw new IllegalArgumentException("Wrong profile");
     if(!settings.username.isEmpty()&&password.length==0) throw new MissingPasswordException();
@@ -82,7 +91,7 @@ final class MqttTransport {
       client.setTimeToWait(10000);
       client.connect(options);
       int confirmed=0;
-      for(CanonicalObservation message:messages) {
+      for(CanonicalTransmission message:messages) {
         if(!stillCurrent.getAsBoolean()) throw new IllegalStateException("Synchronization stopped or changed");
         String ackTopic="lotro/acks/"+message.id;
         LinkedBlockingQueue<byte[]> acknowledgements=new LinkedBlockingQueue<>(4);
@@ -93,7 +102,7 @@ final class MqttTransport {
           String disposition=null;
           for(int attempt=0;attempt<2&&disposition==null;attempt++) {
             if(!stillCurrent.getAsBoolean()) throw new IllegalStateException("Synchronization stopped or changed");
-            client.publish(message.topic,message.payload,1,false);
+            message.publish(stillCurrent,client::publish);
             long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(12);
             while(disposition==null&&System.nanoTime()<deadline) {
               byte[] payload=acknowledgements.poll(Math.max(1,deadline-System.nanoTime()),TimeUnit.NANOSECONDS);
