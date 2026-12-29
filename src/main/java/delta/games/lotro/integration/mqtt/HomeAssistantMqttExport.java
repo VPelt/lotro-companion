@@ -68,20 +68,20 @@ public final class HomeAssistantMqttExport {
   /** Forward only fresh files from the actual identity supplied by the normal importer. */
   static synchronized Attempt afterImport(String character,String world,long startedAt,MqttSettings expected,
                                            java.util.function.BooleanSupplier stillCurrent) {
-    return afterImport(character,world,startedAt,expected,stillCurrent,MqttSessionCredentials::resolve);
+    return afterImport(character,world,startedAt,expected,stillCurrent,MqttSessionCredentials::resolve,false);
   }
 
-  /** Future normal-user worker only. The caller must supply a positively proven live session
+  /** Normal-user service only. The caller must supply a positively proven live session
    * guard that remains true for this completed import identity; no worker is enabled here.
    */
   static synchronized Attempt afterBackgroundImport(String character,String world,long startedAt,
       MqttSettings expected,java.util.function.BooleanSupplier stillCurrent) {
-    return afterImport(character,world,startedAt,expected,stillCurrent,MqttSessionCredentials::resolveBackground);
+    return afterImport(character,world,startedAt,expected,stillCurrent,MqttSessionCredentials::resolveBackground,true);
   }
 
   private static Attempt afterImport(String character,String world,long startedAt,MqttSettings expected,
       java.util.function.BooleanSupplier stillCurrent,
-      java.util.function.Function<MqttSettings,char[]> resolvePassword) {
+      java.util.function.Function<MqttSettings,char[]> resolvePassword,boolean background) {
     int[] published={0};
     Map<String,String> groupStatus=new LinkedHashMap<>();
     char[] password=new char[0];
@@ -181,7 +181,7 @@ public final class HomeAssistantMqttExport {
             } else {
               groupStatus.put(group,"not confirmed ("+status+")");
             }
-          });
+          },background);
         } catch(Exception e) {
           groupStatus.replaceAll((g,status)->status.startsWith("ready")?"not fully confirmed":status);
           report("Canonical forwarding incomplete","Confirmed "+canonicalConfirmed[0]+"/"+observations.size()+
@@ -195,7 +195,7 @@ public final class HomeAssistantMqttExport {
         return failed(all?Outcome.PUBLISHED:Outcome.FAILED);
       }
       report("Publishing…","Publishing "+payloads.size()+" snapshot(s).");
-      MqttTransport.send(config,password,payloads,stillCurrent,count->published[0]=count);
+      MqttTransport.send(config,password,payloads,stillCurrent,count->published[0]=count,background);
       int skipped=total-published[0];
       groupStatus.replaceAll((group,status)->"ready".equals(status)?"published":status);
       report(published[0]+"/"+total+" published","Published "+published[0]+"/"+total+
