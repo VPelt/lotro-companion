@@ -4,6 +4,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
@@ -21,9 +22,9 @@ final class CanonicalProfile {
   private static final String SEGMENT="[A-Za-z0-9._:-]{1,128}";
   private CanonicalProfile(String producer,boolean intervalPrecision,Set<String> intervalEvidenceGroups,Map<String,String> aliases,Map<String,String> tiers,
       Map<String,String> ranks, Map<String,String> guilds,Map<String,String> wallets) {
-    this.producer=producer; this.intervalPrecision=intervalPrecision; this.intervalEvidenceGroups=Set.copyOf(intervalEvidenceGroups);
-    this.aliases=Map.copyOf(aliases); this.tiers=Map.copyOf(tiers); this.ranks=Map.copyOf(ranks);
-    this.guilds=Map.copyOf(guilds); this.wallets=Map.copyOf(wallets);
+    this.producer=producer; this.intervalPrecision=intervalPrecision; this.intervalEvidenceGroups=Collections.unmodifiableSet(new HashSet<>(intervalEvidenceGroups));
+    this.aliases=Collections.unmodifiableMap(new HashMap<>(aliases)); this.tiers=Collections.unmodifiableMap(new HashMap<>(tiers)); this.ranks=Collections.unmodifiableMap(new HashMap<>(ranks));
+    this.guilds=Collections.unmodifiableMap(new HashMap<>(guilds)); this.wallets=Collections.unmodifiableMap(new HashMap<>(wallets));
   }
   static Path settingsFile() {
     return Paths.get(System.getProperty("user.home"),".lotrocompanion","canonical-mqtt.properties");
