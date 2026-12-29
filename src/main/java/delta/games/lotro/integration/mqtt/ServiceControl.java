@@ -8,7 +8,7 @@ import java.util.Objects;
  * No installer, persistence mutation, timer, privilege elevation or subprocess.
  */
 final class ServiceControl {
-  enum State { STOPPED, START_PENDING, RUNNING, STOP_PENDING, OTHER, UNAVAILABLE }
+  enum State { ABSENT, STOPPED, START_PENDING, RUNNING, STOP_PENDING, OTHER, UNAVAILABLE }
   enum Request { ACCEPTED, ALREADY, PENDING, UNAVAILABLE }
   enum Action { START, STOP }
   interface NativeAccess {
