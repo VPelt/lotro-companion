@@ -2,25 +2,28 @@ package delta.games.lotro.integration.mqtt;
 
 import com.sun.jna.Platform;
 import com.sun.jna.platform.win32.Advapi32;
+import com.sun.jna.platform.win32.Kernel32;
+import com.sun.jna.platform.win32.WinError;
 import com.sun.jna.platform.win32.Winsvc;
 
 /**
  * Local SCM control for exactly the Companion export service. Uses only the
  * calling user's existing SCM/service rights. No wildcard service names, remote
  * host, installer, account/password, configuration change or command shell.
- * Deliberately not connected to the existing GUI timer before service acceptance.
+ * Reports ABSENT only for an actual nonexistent service (or non-Windows).
  */
 final class WindowsServiceControl implements ServiceControl.NativeAccess {
   static final String SERVICE_NAME="LotroCompanionExport";
 
   @Override public ServiceControl.State query() {
-    if(!Platform.isWindows()) return ServiceControl.State.UNAVAILABLE;
+    if(!Platform.isWindows()) return ServiceControl.State.ABSENT;
     try {
       Winsvc.SC_HANDLE manager=Advapi32.INSTANCE.OpenSCManager(null,null,Winsvc.SC_MANAGER_CONNECT);
       if(manager==null) return ServiceControl.State.UNAVAILABLE;
       try {
         Winsvc.SC_HANDLE service=Advapi32.INSTANCE.OpenService(manager,SERVICE_NAME,Winsvc.SERVICE_QUERY_STATUS);
-        if(service==null) return ServiceControl.State.UNAVAILABLE;
+        if(service==null) return Kernel32.INSTANCE.GetLastError()==WinError.ERROR_SERVICE_DOES_NOT_EXIST
+            ? ServiceControl.State.ABSENT : ServiceControl.State.UNAVAILABLE;
         try { return query(service); }
         finally { Advapi32.INSTANCE.CloseServiceHandle(service); }
       } finally { Advapi32.INSTANCE.CloseServiceHandle(manager); }
