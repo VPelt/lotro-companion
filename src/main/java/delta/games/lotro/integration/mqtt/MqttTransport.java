@@ -34,6 +34,11 @@ final class MqttTransport {
   /** Keep original legacy topic, payload, QoS and retain semantics; stop before each send. */
   static void send(MqttSettings settings,char[] password,Map<String,byte[]> messages,
       BooleanSupplier stillCurrent,IntConsumer progress) throws Exception {
+    send(settings,password,messages,stillCurrent,progress,false);
+  }
+
+  static void send(MqttSettings settings,char[] password,Map<String,byte[]> messages,
+      BooleanSupplier stillCurrent,IntConsumer progress,boolean background) throws Exception {
     settings.validateConnection();
     if(!settings.username.isEmpty()&&password.length==0)
       throw new MissingPasswordException();
@@ -52,7 +57,7 @@ final class MqttTransport {
       client=new MqttClient(settings.broker,"lotro-"+UUID.randomUUID().toString().substring(0,12),new MemoryPersistence());
       client.setTimeToWait(10000);
       if(!stillCurrent.getAsBoolean()) throw new IllegalStateException("Synchronization stopped or changed");
-      client.connect(options);
+      connect(client,options,stillCurrent,background);
       int sent=0;
       for(Map.Entry<String,byte[]> message:messages.entrySet()) {
         if(!stillCurrent.getAsBoolean()) throw new IllegalStateException("Synchronization stopped or changed");
@@ -74,6 +79,12 @@ final class MqttTransport {
   /** True business acceptance, not MQTT PUBACK. Only non-retained observations. */
   static void sendCanonical(MqttSettings settings,char[] password,List<CanonicalObservation> messages,
       BooleanSupplier stillCurrent,java.util.function.BiConsumer<Integer,String> progress) throws Exception {
+    sendCanonical(settings,password,messages,stillCurrent,progress,false);
+  }
+
+  static void sendCanonical(MqttSettings settings,char[] password,List<CanonicalObservation> messages,
+      BooleanSupplier stillCurrent,java.util.function.BiConsumer<Integer,String> progress,
+      boolean background) throws Exception {
     settings.validateSync();
     if(!settings.exportProfile.equals("canonical")) throw new IllegalArgumentException("Wrong profile");
     if(!settings.username.isEmpty()&&password.length==0) throw new MissingPasswordException();
@@ -88,7 +99,7 @@ final class MqttTransport {
     try {
       client=new MqttClient(settings.broker,"lotro-"+UUID.randomUUID().toString().substring(0,12),new MemoryPersistence());
       client.setTimeToWait(10000);
-      client.connect(options);
+      connect(client,options,stillCurrent,background);
       int confirmed=0;
       for(CanonicalObservation message:messages) {
         if(!stillCurrent.getAsBoolean()) throw new IllegalStateException("Synchronization stopped or changed");
@@ -124,6 +135,40 @@ final class MqttTransport {
         if(!settings.username.isEmpty()&&options.getPassword()!=null) Arrays.fill(options.getPassword(),'\0');
       }
     }
+  }
+
+  /** Background-only short retry of INITIAL connect, before any application
+   * message. Canonical transport already retries each exact unconfirmed message.
+   * Do not replay an entire partially published snapshot.
+   */
+  private static void connect(MqttClient client,MqttConnectOptions options,BooleanSupplier stillCurrent,
+      boolean background) throws Exception {
+    if(background&&!stillCurrent.getAsBoolean()) throw new IllegalStateException("Synchronization stopped or changed");
+    try {
+      client.connect(options);
+    } catch(MqttException failure) {
+      if(!background || !retryableConnectFailure(failure) || !stillCurrent.getAsBoolean()) throw failure;
+      try { Thread.sleep(3000); }
+      catch(InterruptedException interrupted) { Thread.currentThread().interrupt(); throw interrupted; }
+      if(!stillCurrent.getAsBoolean()) throw new IllegalStateException("Synchronization stopped or changed");
+      client.connect(options);
+    }
+  }
+
+  static boolean retryableConnectFailure(MqttException failure) {
+    for(Throwable cause=failure;cause!=null;cause=cause.getCause()) {
+      if(cause instanceof SSLException) return false;
+      if(cause instanceof MqttException) {
+        int code=((MqttException)cause).getReasonCode();
+        if(code==MqttException.REASON_CODE_FAILED_AUTHENTICATION || code==MqttException.REASON_CODE_NOT_AUTHORIZED ||
+            code==MqttException.REASON_CODE_SSL_CONFIG_ERROR) return false;
+      }
+      if(cause.getCause()==cause) break;
+    }
+    int code=failure.getReasonCode();
+    return code==MqttException.REASON_CODE_BROKER_UNAVAILABLE ||
+        code==MqttException.REASON_CODE_CLIENT_TIMEOUT ||
+        code==MqttException.REASON_CODE_SERVER_CONNECT_ERROR;
   }
 
   // Strictly parse the small B3 ACK shape without accepting unknown or duplicate keys.
