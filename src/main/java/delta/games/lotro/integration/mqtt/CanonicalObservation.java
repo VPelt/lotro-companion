@@ -27,7 +27,7 @@ final class CanonicalObservation {
     final List<CanonicalObservation> messages;
     final int withheld;
     Result(List<CanonicalObservation> messages,int withheld) {
-      this.messages=List.copyOf(messages); this.withheld=withheld;
+      this.messages=Collections.unmodifiableList(new ArrayList<>(messages)); this.withheld=withheld;
     }
   }
 
