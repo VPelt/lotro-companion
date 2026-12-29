@@ -1,0 +1,218 @@
+diff --git a/src/main/java/delta/games/lotro/extractors/items/BagsExtractor.java b/src/main/java/delta/games/lotro/extractors/items/BagsExtractor.java
+--- a/src/main/java/delta/games/lotro/extractors/items/BagsExtractor.java
++++ b/src/main/java/delta/games/lotro/extractors/items/BagsExtractor.java
+@@ -5,6 +5,7 @@
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
++import delta.games.lotro.extractors.evidence.NormalImportDecodedObserver;
+ import delta.games.lotro.character.storage.bags.BagsManager;
+ import delta.games.lotro.dat.data.PropertiesSet;
+ import delta.games.lotro.lore.items.CountedItem;
+@@ -54,6 +55,7 @@
+       int index=slotCode.intValue()&0xFFFF;
+       LOGGER.debug("Index: {} => {}",Integer.valueOf(index),countedItemInstance);
+       ret.addBagItem(countedItemInstance,index);
++      NormalImportDecodedObserver.bag(equippedItem,countedItemInstance,index,quantityValue);
+     }
+     return ret;
+   }
+diff --git a/src/main/java/delta/games/lotro/extractors/storage/VaultDataExtractor.java b/src/main/java/delta/games/lotro/extractors/storage/VaultDataExtractor.java
+--- a/src/main/java/delta/games/lotro/extractors/storage/VaultDataExtractor.java
++++ b/src/main/java/delta/games/lotro/extractors/storage/VaultDataExtractor.java
+@@ -5,6 +5,7 @@
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
++import delta.games.lotro.extractors.evidence.NormalImportDecodedObserver;
+ import delta.games.lotro.character.storage.vaults.Chest;
+ import delta.games.lotro.character.storage.vaults.Vault;
+ import delta.games.lotro.common.id.InternalGameId;
+@@ -80,6 +81,7 @@
+         ret.addChest(chest);
+       }
+       chest.addItem(countedItemInstance);
++      NormalImportDecodedObserver.vault(vaultItem,countedItemInstance,chestId);
+     }
+     return ret;
+   }
+diff --git a/src/main/java/delta/games/lotro/extractors/achievables/AchievableStatusBuilder.java b/src/main/java/delta/games/lotro/extractors/achievables/AchievableStatusBuilder.java
+--- a/src/main/java/delta/games/lotro/extractors/achievables/AchievableStatusBuilder.java
++++ b/src/main/java/delta/games/lotro/extractors/achievables/AchievableStatusBuilder.java
+@@ -6,6 +6,7 @@
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
++import delta.games.lotro.extractors.evidence.NormalImportDecodedObserver;
+ import delta.games.lotro.character.status.achievables.AchievableElementState;
+ import delta.games.lotro.character.status.achievables.AchievableObjectiveStatus;
+ import delta.games.lotro.character.status.achievables.AchievableStatus;
+@@ -165,6 +166,7 @@
+     conditionStatus.setState(state);
+     LOGGER.debug("\t\t\t\tState: {}",state);
+     Integer count=(Integer)dynamicQuestEvent.getAttributeValue("m_uCount");
++    NormalImportDecodedObserver.objective(conditionStatus,dynamicQuestEvent,stateCode,count);
+     if ((count!=null) && (count.intValue()>0))
+     {
+       LOGGER.debug("\t\t\t\tCount: {}",count);
+diff --git a/src/main/java/delta/games/lotro/extractors/evidence/NormalImportDecodedObserver.java b/src/main/java/delta/games/lotro/extractors/evidence/NormalImportDecodedObserver.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/delta/games/lotro/extractors/evidence/NormalImportDecodedObserver.java
+@@ -0,0 +1,156 @@
++package delta.games.lotro.extractors.evidence;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.EnumSet;
++import java.util.List;
++
++import delta.games.lotro.character.status.achievables.ObjectiveConditionStatus;
++import delta.games.lotro.dat.data.PropertiesSet;
++import delta.games.lotro.dat.data.bank.VaultItemDescriptor;
++import delta.games.lotro.dat.wlib.ClassInstance;
++import delta.games.lotro.extractors.items.ItemData;
++import delta.games.lotro.lore.items.CountedItem;
++import delta.games.lotro.lore.items.Item;
++import delta.games.lotro.lore.items.ItemInstance;
++
++/**
++ * An optional observer for the existing 5.30 extractor. No game access, files,
++ * network or mutable model objects escape. The caller must attest the native
++ * group/session/owner and successful terminal result before use.
++ */
++public final class NormalImportDecodedObserver {
++  public enum Group { BAGS, OWN_VAULT, SHARED_VAULT, QUESTS, DEEDS }
++  private static final int MAX_EVENTS=8192;
++  private static final ThreadLocal<Scope> ACTIVE=new ThreadLocal<>();
++  private NormalImportDecodedObserver() {}
++
++  public static Scope begin() {
++    if(ACTIVE.get()!=null) throw new IllegalStateException("Nested observer");
++    Scope scope=new Scope();
++    ACTIVE.set(scope);
++    return scope;
++  }
++
++  public static final class Scope implements AutoCloseable {
++    private final Thread worker=Thread.currentThread();
++    private final List<Event> events=new ArrayList<>();
++    private final EnumSet<Group> started=EnumSet.noneOf(Group.class);
++    private final EnumSet<Group> ambiguous=EnumSet.noneOf(Group.class);
++    private Group group;
++    private volatile boolean invalid;
++    private boolean closed;
++
++    private Scope() {}
++
++    /** Caller passes the one currently IN_PROGRESS native group, or null if
++     * none/ambiguous. Never guess which bank the same vault extractor serves. */
++    public void activeGroup(Group next) {
++      if(worker!=Thread.currentThread()||closed) { invalid=true; return; }
++      if(next!=null&&next!=group&&!started.add(next)) ambiguous.add(next);
++      group=next;
++    }
++    private void add(Event event) {
++      if(invalid||ambiguous.contains(event.group)) return;
++      if(events.size()>=MAX_EVENTS) { invalid=true; events.clear(); return; }
++      events.add(event);
++    }
++    /** Decoded observations only; caller must also require terminal group DONE,
++     * successful import, exact native identity and bounds. Not proof of coverage. */
++    public List<Event> observations() {
++      if(worker!=Thread.currentThread()||closed||invalid) return Collections.emptyList();
++      List<Event> result=new ArrayList<>();
++      for(Event e:events) if(!ambiguous.contains(e.group)) result.add(e);
++      return Collections.unmodifiableList(result);
++    }
++    public void invalidate() { invalid=true; if(worker==Thread.currentThread()) events.clear(); }
++    @Override public void close() {
++      if(worker!=Thread.currentThread()) throw new IllegalStateException("Wrong observer thread");
++      if(ACTIVE.get()==this) ACTIVE.remove();
++      closed=true;events.clear();
++    }
++  }
++
++  public abstract static class Event {
++    public final Group group;
++    private Event(Group group) { this.group=group; }
++  }
++
++  /** For vault rows, chest and native descriptor owner/type are raw optional
++   * metadata; no physical slot ordinal is assigned. */
++  public static final class StorageEvent extends Event {
++    public final int itemId;
++    public final Integer itemIndex,chestId,bankType;
++    public final String itemInstanceId;
++    public final Long descriptorOwnerId;
++    public final boolean decodedPropertyPresent;
++    public final Integer decodedQuantity;
++    private StorageEvent(Group group,int itemId,Integer itemIndex,Integer chestId,Integer bankType,
++        String itemInstanceId,Long descriptorOwnerId,boolean present,Integer quantity) {
++      super(group);
++      this.itemId=itemId;this.itemIndex=itemIndex;this.chestId=chestId;this.bankType=bankType;
++      this.itemInstanceId=itemInstanceId;this.descriptorOwnerId=descriptorOwnerId;
++      this.decodedPropertyPresent=present;this.decodedQuantity=quantity;
++    }
++  }
++
++  /** ClassInstance cannot attest whether a field was supplied by the decoder.
++   * Values here are diagnostics only, never verified count/attempt identity. */
++  public static final class ObjectiveEvent extends Event {
++    public final int parentId,objectiveIndex,conditionIndex;
++    public final Integer rawParentId,rawEventId,rawStateCode,unattestedCount;
++    private ObjectiveEvent(Group group,int parent,int objective,int condition,
++        Integer rawParent,Integer event,Integer state,Integer count) {
++      super(group);
++      parentId=parent;objectiveIndex=objective;conditionIndex=condition;
++      rawParentId=rawParent;rawEventId=event;rawStateCode=state;unattestedCount=count;
++    }
++  }
++
++  private static Scope active(Group group) {
++    Scope s=ACTIVE.get();
++    return s!=null&&!s.invalid&&s.group==group?s:null;
++  }
++
++  private static String instance(ItemInstance<? extends Item> item) {
++    return item.getInstanceId()==null?null:item.getInstanceId().asPersistedString();
++  }
++
++  public static void bag(ItemData input, CountedItem<ItemInstance<? extends Item>> output,
++      int index,Integer rawQuantity) {
++    Scope s=active(Group.BAGS);
++    if(s==null)return;
++    try {
++      ItemInstance<? extends Item> item=output.getManagedItem();
++      s.add(new StorageEvent(Group.BAGS,item.getIdentifier(),index,null,null,
++          instance(item),null,input.getProperties().hasProperty("Inventory_Quantity"),
++          rawQuantity!=null&&output.getQuantity()==rawQuantity.intValue()?rawQuantity:null));
++    } catch(RuntimeException|LinkageError failure) { s.invalidate(); }
++  }
++
++  public static void vault(VaultItemDescriptor input,CountedItem<ItemInstance<? extends Item>> output,
++      Integer rawChestId) {
++    Scope s=ACTIVE.get();
++    if(s==null||s.invalid||(s.group!=Group.OWN_VAULT&&s.group!=Group.SHARED_VAULT))return;
++    try {
++      PropertiesSet props=input.getProps();
++      Object raw=props.getProperty("Bank_Repository_Quantity");
++      ItemInstance<? extends Item> item=output.getManagedItem();
++      s.add(new StorageEvent(s.group,item.getIdentifier(),null,rawChestId,input.getBankType(),
++          instance(item),input.getOwnerIID(),props.hasProperty("Bank_Repository_Quantity"),
++          raw instanceof Integer&&output.getQuantity()==((Integer)raw).intValue()?(Integer)raw:null));
++    } catch(RuntimeException|LinkageError failure) { s.invalidate(); }
++  }
++
++  private static Integer integer(Object o) {return o instanceof Integer?(Integer)o:null;}
++
++  public static void objective(ObjectiveConditionStatus model,ClassInstance event,Integer state,Integer count) {
++    Scope s=ACTIVE.get();
++    if(s==null||s.invalid||(s.group!=Group.QUESTS&&s.group!=Group.DEEDS))return;
++    try {
++      s.add(new ObjectiveEvent(s.group,model.getParentStatus().getParentStatus().getAchievable().getIdentifier(),
++          model.getParentStatus().getObjective().getIndex(),model.getCondition().getIndex(),
++          integer(event.getAttributeValue("m_questDID")),integer(event.getAttributeValue("m_questEventID")),state,count));
++    } catch(RuntimeException|LinkageError failure) { s.invalidate(); }
++  }
++}
