@@ -70,9 +70,27 @@ final class ServiceLifecycle {
     } catch(Exception | LinkageError failure) {
       return failed();
     }
-    ServiceControl.Request requested=replacement.enabled?service.start():service.stop();
+    return request(replacement);
+  }
+
+  /** The existing dialog/toggle already saved this exact desired settings instance.
+   * Do not repeat the write, or act on a superseded queued GUI setting.
+   */
+  synchronized Result applyPersisted(MqttSettings expected) {
+    try {
+      MqttSettings current=settings.load();
+      if(current==null || !current.sameConfiguration(expected)) return failed();
+      if(current.enabled) current.validateSync();
+      return request(current);
+    } catch(Exception | LinkageError failure) {
+      return failed();
+    }
+  }
+
+  private Result request(MqttSettings desired) {
+    ServiceControl.Request requested=desired.enabled?service.start():service.stop();
     // Request acceptance is not state; the service may still be pending.
-    return new Result(replacement.enabled,true,requested,service.status());
+    return new Result(desired.enabled,true,requested,service.status());
   }
 
   /** Passive observation; no write, start, stop or restart on opening/closing GUI. */
