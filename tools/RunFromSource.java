@@ -31,7 +31,8 @@ public class RunFromSource {
 
   public static void main(String[] args) throws Exception {
     if(Arrays.asList(args).contains("--help")) {
-      System.out.println("Usage: java tools/RunFromSource.java [--build-only | --debug] [--paho <local-jar>]");
+      System.out.println("Usage: java tools/RunFromSource.java [--build-only | --build-service | --debug] [--paho <local-jar>]");
+      System.out.println("--build-service creates a stable direct-JVM Windows service package; it does not install or start it.");
       System.out.println("Prepare once: java tools/RunFromSource.java --prepare <official ZIP or extracted folder>");
       System.out.println("Default runtime: runtime/ (inside the source checkout). An explicit legacy directory is also accepted.");
       return;
@@ -43,16 +44,21 @@ public class RunFromSource {
       return;
     }
     boolean buildOnly=false;
+    boolean buildService=false;
     boolean debug=false;
     Path providedPaho=null;
     int firstOption=args.length>0 && !args[0].startsWith("--")?1:0;
     for(int i=firstOption;i<args.length;i++) {
       if("--build-only".equals(args[i])) buildOnly=true;
+      else if("--build-service".equals(args[i])) buildService=true;
       else if("--debug".equals(args[i])) debug=true;
       else if("--paho".equals(args[i]) && i+1<args.length) providedPaho=Paths.get(args[++i]).toRealPath();
       else throw new IllegalArgumentException("Unknown or incomplete option: "+args[i]);
     }
-    if(buildOnly && debug) throw new IllegalArgumentException("--build-only and --debug cannot be combined.");
+    if((buildOnly&&debug)||(buildService&&(buildOnly||debug)))
+      throw new IllegalArgumentException("Build and debug modes cannot be combined.");
+    if(buildService&&!System.getProperty("os.name").startsWith("Windows"))
+      throw new IllegalArgumentException("--build-service requires Windows.");
     Path src=repo.resolve("src/main/java");
     Path resources=repo.resolve("src/main/resources");
     Path install=locateRuntime(firstOption==1?Paths.get(args[0]).toAbsolutePath():repo.resolve("runtime"));
@@ -76,7 +82,8 @@ public class RunFromSource {
       sources=paths.filter(p->Files.isRegularFile(p)&&p.toString().endsWith(".java"))
         .sorted().collect(Collectors.toList());
     }
-    Path classes=Files.createTempDirectory(build,"classes-");
+    Path servicePackage=buildService?Files.createTempDirectory(build,"service-"):null;
+    Path classes=buildService?Files.createDirectory(servicePackage.resolve("classes")):Files.createTempDirectory(build,"classes-");
     List<String> options=new ArrayList<>(Arrays.asList("--release","8","-g","-proc:none","-encoding","UTF-8","-classpath",cp,"-d",classes.toString()));
     sources.forEach(p->options.add(p.toString()));
     System.out.println("Compiling "+sources.size()+" Java source files against "+libs.size()+" libraries/resources.");
@@ -88,10 +95,19 @@ public class RunFromSource {
     if(buildOnly) return;
     List<Path> runtime=new ArrayList<>();
     runtime.add(classes);
-    runtime.add(resources);
+    if(buildService) {
+      Path packagedResources=servicePackage.resolve("resources");
+      Files.createDirectory(packagedResources);
+      copyTree(resources,packagedResources);
+      runtime.add(packagedResources);
+    } else runtime.add(resources);
     runtime.addAll(libs);
 
     Path java=Paths.get(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java");
+    if(buildService) {
+      prepareServicePackage(repo,install,servicePackage,classes,java,runtime);
+      return;
+    }
     Path argfile=classes.resolveSibling(classes.getFileName()+".args");
     // Enable JDWP only for the child application JVM, and only on loopback.
     String debugOption=debug?"-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:5005\n":"";
@@ -106,6 +122,33 @@ public class RunFromSource {
     loadLocalMqttPassword(repo.resolve(".env.local"),application.environment());
     int exit=application.start().waitFor();
     if(exit!=0) System.exit(exit);
+  }
+
+
+  /** Owner-built artifact; no SCM writes, service registration or credentials here. */
+  private static void prepareServicePackage(Path repo,Path install,Path servicePackage,Path classes,
+      Path java,List<Path> runtime) throws IOException {
+    if(!Files.isRegularFile(classes.resolve("delta/games/lotro/integration/mqtt/WindowsServiceExport.class")))
+      throw new IOException("Build did not produce the direct Windows service entry point.");
+    Path home=Paths.get(System.getProperty("user.home")).toRealPath();
+    String domain=System.getenv("USERDOMAIN"), username=System.getenv("USERNAME");
+    if(domain==null||domain.trim().isEmpty()||username==null||username.trim().isEmpty())
+      throw new IOException("Cannot identify the normal Windows account for service installation.");
+    String account=domain+"\\"+username;
+    List<String> options=new ArrayList<>(Arrays.asList("-Xms256m","-Xmx1024m","-Djava.awt.headless=true",
+        "-Duser.language=en",quote("-Duser.dir="+install),quote("-Dlotro.service.runtime="+install),
+        quote("-Dlotro.service.expectedHome="+home),quote("-Dlotro.service.envFile="+repo.resolve(".env.local")),
+        "--add-exports=java.desktop/sun.swing.table=ALL-UNNAMED"));
+    if(Files.isRegularFile(install.resolve("logback.xml")))
+      options.add(quote("-Dlogback.configurationFile="+install.resolve("logback.xml")));
+    options.add("-cp");
+    options.add(quote(join(runtime)));
+    options.add("delta.games.lotro.integration.mqtt.WindowsServiceExport");
+    Files.write(servicePackage.resolve("service.args"),options,StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
+    Files.writeString(servicePackage.resolve("service-java.txt"),java.toRealPath().toString(),StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
+    Files.writeString(servicePackage.resolve("service-account.txt"),account,StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
+    System.out.println("Windows service package (not installed): "+servicePackage);
+    System.out.println("Close Companion and use the explicit admin installation step in doc/windows-background-service-design.md.");
   }
 
 
