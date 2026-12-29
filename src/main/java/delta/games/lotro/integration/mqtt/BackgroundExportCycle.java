@@ -79,22 +79,31 @@ public final class BackgroundExportCycle {
   public Outcome run() {
     if(!running.getAsBoolean()) return Outcome.STOPPED;
     Optional<Session> s=source.current();
+    if(!running.getAsBoolean()) return Outcome.STOPPED;
     if(!s.isPresent()) return Outcome.NO_SESSION;
     Session expected=s.get();
     Optional<Capture> data=source.capture(expected);
     if(!running.getAsBoolean()) return Outcome.STOPPED;
-    if(!same(expected)) return Outcome.CHANGED_SESSION;
+    boolean stillCurrent=same(expected);
+    if(!running.getAsBoolean()) return Outcome.STOPPED;
+    if(!stillCurrent) return Outcome.CHANGED_SESSION;
     if(!data.isPresent()) return Outcome.IMPORT_FAILED;
     if(!data.get().session().equals(expected)) return Outcome.CHANGED_SESSION;
     Capture captured=data.get();
-    BooleanSupplier allowed=()->running.getAsBoolean() && same(expected);
+    // Native session discovery can block while SCM Stop revokes the guard.
+    // Check the running state again after discovery, before any send.
+    BooleanSupplier allowed=()->running.getAsBoolean() && same(expected) && running.getAsBoolean();
     for(int attempt=0;;attempt++) {
       if(!running.getAsBoolean()) return Outcome.STOPPED;
-      if(!same(expected)) return Outcome.CHANGED_SESSION;
+      stillCurrent=same(expected);
+      if(!running.getAsBoolean()) return Outcome.STOPPED;
+      if(!stillCurrent) return Outcome.CHANGED_SESSION;
       PublishResult sent=publisher.publish(captured,allowed);
       if(sent==PublishResult.CONFIRMED) return Outcome.PUBLISHED;
       if(!running.getAsBoolean()) return Outcome.STOPPED;
-      if(!same(expected)) return Outcome.CHANGED_SESSION;
+      stillCurrent=same(expected);
+      if(!running.getAsBoolean()) return Outcome.STOPPED;
+      if(!stillCurrent) return Outcome.CHANGED_SESSION;
       if(sent!=PublishResult.RETRYABLE || attempt>=retryMillis.length) return Outcome.MQTT_FAILED;
       try { delay.await(retryMillis[attempt]); }
       catch(InterruptedException ex) { Thread.currentThread().interrupt(); return Outcome.INTERRUPTED; }

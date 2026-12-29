@@ -10,16 +10,20 @@ public final class BackgroundExportCycleSelfTest {
   private static class Fixture implements Source,Publisher,Delay {
     Session session=A, capturedOverride=null, captureSwitch=null, delaySwitch=null;
     boolean enabled=true, stopOnDelay=false, noAfterDelay=false, emptyCapture=false;
-    int captures=0,sends=0,waits=0;
+    int captures=0,sends=0,waits=0,checks=0,stopOnCheck=0,publishCalls=0;
     List<Session> exported=new ArrayList<>();
     List<PublishResult> results=new ArrayList<>(Arrays.asList(PublishResult.CONFIRMED));
-    public Optional<Session> current() { return Optional.ofNullable(session); }
+    public Optional<Session> current() {
+      if(++checks==stopOnCheck) enabled=false;
+      return Optional.ofNullable(session);
+    }
     public Optional<Capture> capture(Session expected) {
       captures++;
       if(captureSwitch!=null) session=captureSwitch;
       return emptyCapture?Optional.empty():Optional.of(new Capture(capturedOverride!=null?capturedOverride:expected,new Object()));
     }
     public PublishResult publish(Capture c,java.util.function.BooleanSupplier allowed) {
+      publishCalls++;
       if(!allowed.getAsBoolean()) return PublishResult.REJECTED;
       sends++; exported.add(c.session());
       return results.size()>1?results.remove(0):results.get(0);
@@ -49,8 +53,12 @@ public final class BackgroundExportCycleSelfTest {
     f=new Fixture();f.results=Arrays.asList(PublishResult.RETRYABLE);f.delaySwitch=A_NEW;outcome(f,Outcome.CHANGED_SESSION,1);
     f=new Fixture();f.results=Arrays.asList(PublishResult.RETRYABLE);f.noAfterDelay=true;outcome(f,Outcome.CHANGED_SESSION,1);
     f=new Fixture();f.results=Arrays.asList(PublishResult.RETRYABLE);f.stopOnDelay=true;outcome(f,Outcome.STOPPED,1);
+    f=new Fixture();f.stopOnCheck=1;outcome(f,Outcome.STOPPED,0);req(f.captures==0,"stop during initial discovery skips capture");
+    f=new Fixture();f.stopOnCheck=2;outcome(f,Outcome.STOPPED,0);req(f.publishCalls==0,"stop during post-capture validation skips publisher");
+    f=new Fixture();f.stopOnCheck=3;outcome(f,Outcome.STOPPED,0);req(f.publishCalls==0,"stop during pre-publish validation skips publisher");
+    f=new Fixture();f.stopOnCheck=4;outcome(f,Outcome.STOPPED,0);req(f.publishCalls==1,"stop during publication guard prevents send");
     try {new BackgroundExportCycle(f,f,()->true,f,20000,20000);throw new AssertionError("excess retry accepted");}
     catch(IllegalArgumentException accepted){}
-    System.out.println("BackgroundExportCycle: 15 scenarios passed");
+    System.out.println("BackgroundExportCycle: 19 scenarios passed");
   }
 }
