@@ -65,6 +65,14 @@ public final class WindowsServiceHost {
         }
         status=new Winsvc.SERVICE_STATUS();
         report(Winsvc.SERVICE_START_PENDING,0,10000,1,WinError.ERROR_SUCCESS);
+        if(failure==0) {
+          WindowsServicePrivileges.State privileges=WindowsServicePrivileges.inspect();
+          if(privileges!=WindowsServicePrivileges.State.PERMITTED) {
+            failure=WinError.ERROR_ACCESS_DENIED;
+            LOG.warning("SCM service requires a verified ordinary token ("+privileges+")");
+            loop.requestStop();
+          }
+        }
         if(failure==0 && loop.mayRun())
           report(Winsvc.SERVICE_RUNNING,Winsvc.SERVICE_ACCEPT_STOP|Winsvc.SERVICE_ACCEPT_SHUTDOWN,0,0,WinError.ERROR_SUCCESS);
       }
