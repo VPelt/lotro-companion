@@ -40,7 +40,7 @@ public final class BackgroundExportCycle {
     public Session session() { return session; }
     public Object existingSnapshot() { return existingSnapshot; }
   }
-  public enum Outcome { PUBLISHED, NO_SESSION, CHANGED_SESSION, STOPPED, IMPORT_FAILED, MQTT_FAILED, INTERRUPTED }
+  public enum Outcome { PUBLISHED, UNCHANGED, NO_SESSION, CHANGED_SESSION, STOPPED, IMPORT_FAILED, MQTT_FAILED, INTERRUPTED }
   public enum PublishResult { CONFIRMED, RETRYABLE, REJECTED }
   public interface Source {
     /** Exactly one positively verified logged-in character + current session.
