@@ -17,12 +17,15 @@ import java.util.Set;
 final class CanonicalProfile {
   final String producer;
   final boolean intervalPrecision;
-  final Set<String> intervalEvidenceGroups;
+  final int objectiveEvidencePageBytes;
+  final Set<String> intervalEvidenceGroups, objectiveEvidenceGroups;
   final Map<String,String> aliases, tiers, ranks, guilds, wallets;
   private static final String SEGMENT="[A-Za-z0-9._:-]{1,128}";
-  private CanonicalProfile(String producer,boolean intervalPrecision,Set<String> intervalEvidenceGroups,Map<String,String> aliases,Map<String,String> tiers,
+  private CanonicalProfile(String producer,boolean intervalPrecision,Set<String> intervalEvidenceGroups,Set<String> objectiveEvidenceGroups,int objectiveEvidencePageBytes,Map<String,String> aliases,Map<String,String> tiers,
       Map<String,String> ranks, Map<String,String> guilds,Map<String,String> wallets) {
     this.producer=producer; this.intervalPrecision=intervalPrecision; this.intervalEvidenceGroups=Collections.unmodifiableSet(new HashSet<>(intervalEvidenceGroups));
+    this.objectiveEvidenceGroups=Collections.unmodifiableSet(new HashSet<>(objectiveEvidenceGroups));
+    this.objectiveEvidencePageBytes=objectiveEvidencePageBytes;
     this.aliases=Collections.unmodifiableMap(new HashMap<>(aliases)); this.tiers=Collections.unmodifiableMap(new HashMap<>(tiers)); this.ranks=Collections.unmodifiableMap(new HashMap<>(ranks));
     this.guilds=Collections.unmodifiableMap(new HashMap<>(guilds)); this.wallets=Collections.unmodifiableMap(new HashMap<>(wallets));
   }
@@ -59,10 +62,19 @@ final class CanonicalProfile {
     }
     if(precision.equals("interval")!=!groups.isEmpty())
       throw new IllegalArgumentException("Interval precision requires explicitly verified source groups");
+    int objectivePageBytes=Integer.parseInt(p.getProperty("objectiveEvidencePageBytes","16384").trim());
+    if(objectivePageBytes<2048||objectivePageBytes>16384) throw new IllegalArgumentException("Invalid objective evidence page budget");
+    Set<String> objectiveGroups=new HashSet<>();
+    String rawObjectives=p.getProperty("objectiveEvidenceGroups","").trim();
+    if(!rawObjectives.isEmpty()) for(String g:rawObjectives.split(",",-1)) {
+      String group=g.trim();
+      if(!group.equals("quests")&&!group.equals("deeds")||!objectiveGroups.add(group))
+        throw new IllegalArgumentException("Invalid objective evidence group");
+    }
     Map<String,String> aliases=new HashMap<>(), tiers=new HashMap<>(), ranks=new HashMap<>(), guilds=new HashMap<>(), wallets=new HashMap<>();
     Set<String> subjects=new HashSet<>();
     for(String k:p.stringPropertyNames()) {
-      if(k.equals("producer")||k.equals("observationPrecision")||k.equals("intervalEvidenceGroups")) continue;
+      if(k.equals("producer")||k.equals("observationPrecision")||k.equals("intervalEvidenceGroups")||k.equals("objectiveEvidenceGroups")||k.equals("objectiveEvidencePageBytes")) continue;
       String raw=p.getProperty(k).trim();
       if(k.startsWith("alias.")) {
         String key=k.substring(6);
@@ -85,7 +97,7 @@ final class CanonicalProfile {
       else throw new IllegalArgumentException("Unsupported canonical configuration property");
     }
     if(aliases.isEmpty()) throw new IllegalArgumentException("No approved character aliases registered");
-    return new CanonicalProfile(producer,precision.equals("interval"),groups,aliases,tiers,ranks,guilds,wallets);
+    return new CanonicalProfile(producer,precision.equals("interval"),groups,objectiveGroups,objectivePageBytes,aliases,tiers,ranks,guilds,wallets);
   }
   static String aliasKey(String world,String character) {
     return world.trim().toLowerCase(Locale.ROOT)+"|"+character.trim().toLowerCase(Locale.ROOT);
@@ -94,7 +106,7 @@ final class CanonicalProfile {
   @Override public boolean equals(Object other) {
     if(!(other instanceof CanonicalProfile)) return false;
     CanonicalProfile p=(CanonicalProfile)other;
-    return producer.equals(p.producer)&&intervalPrecision==p.intervalPrecision&&intervalEvidenceGroups.equals(p.intervalEvidenceGroups)&&aliases.equals(p.aliases)&&tiers.equals(p.tiers)&&ranks.equals(p.ranks)&&guilds.equals(p.guilds)&&wallets.equals(p.wallets);
+    return producer.equals(p.producer)&&intervalPrecision==p.intervalPrecision&&intervalEvidenceGroups.equals(p.intervalEvidenceGroups)&&objectiveEvidenceGroups.equals(p.objectiveEvidenceGroups)&&objectiveEvidencePageBytes==p.objectiveEvidencePageBytes&&aliases.equals(p.aliases)&&tiers.equals(p.tiers)&&ranks.equals(p.ranks)&&guilds.equals(p.guilds)&&wallets.equals(p.wallets);
   }
-  @Override public int hashCode() { return Objects.hash(producer,intervalPrecision,intervalEvidenceGroups,aliases,tiers,ranks,guilds,wallets); }
+  @Override public int hashCode() { return Objects.hash(producer,intervalPrecision,intervalEvidenceGroups,objectiveEvidenceGroups,objectiveEvidencePageBytes,aliases,tiers,ranks,guilds,wallets); }
 }
