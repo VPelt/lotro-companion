@@ -39,7 +39,7 @@ diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner
    }
  
    /** A null selection requests fresh process discovery. Never guess between multiple clients. */
-@@ -157,6 +163,30 @@
+@@ -157,6 +163,60 @@
      }
    }
  
@@ -67,10 +67,40 @@ diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner
 +    }
 +  }
 +
++  /** Bounded diagnostics of the real normal import. Counts are observation rows,
++   * not inventory totals, objective progress, or proof of coverage. No IDs,
++   * character names, item names or values are logged. */
++  static String decodedSummary(NativeImportEvidence evidence,
++      List<NormalImportDecodedObserver.Event> raw) {
++    Map<NormalImportDecodedObserver.Group,Integer> rows=new EnumMap<>(NormalImportDecodedObserver.Group.class);
++    Map<NormalImportDecodedObserver.Group,Integer> positive=new EnumMap<>(NormalImportDecodedObserver.Group.class);
++    for(NormalImportDecodedObserver.Event event:raw) {
++      rows.merge(event.group,1,Integer::sum);
++      if(event instanceof NormalImportDecodedObserver.StorageEvent) {
++        NormalImportDecodedObserver.StorageEvent row=(NormalImportDecodedObserver.StorageEvent)event;
++        if(row.decodedPropertyPresent && row.decodedQuantity!=null && row.decodedQuantity>0)
++          positive.merge(event.group,1,Integer::sum);
++      }
++    }
++    StringBuilder summary=new StringBuilder("Native import evidence: identity=")
++        .append(evidence!=null?"verified":"unverified");
++    for(NormalImportDecodedObserver.Group group:NormalImportDecodedObserver.Group.values()) {
++      summary.append("; ").append(group.name()).append(" group=")
++          .append(groupCompleted(evidence,group)?"completed":"unverified")
++          .append(", decodedRows=").append(rows.getOrDefault(group,0));
++      if(group==NormalImportDecodedObserver.Group.BAGS ||
++          group==NormalImportDecodedObserver.Group.OWN_VAULT ||
++          group==NormalImportDecodedObserver.Group.SHARED_VAULT)
++        summary.append(", explicitPositiveRows=").append(positive.getOrDefault(group,0));
++      else summary.append(", counts=diagnostic");
++    }
++    return summary.toString();
++  }
++
    private static Result extract(LotroProcess selection,ImportConfiguration config,ImportStatusListener progress) throws Exception {
      DataFacade facade=DatInterface.getInstance().getFacade();
      LotroProcess process=selection;
-@@ -173,6 +203,7 @@
+@@ -173,6 +233,7 @@
        ImportSession importSession=new ImportSession(config);
        AtomicReference<String[]> completed=new AtomicReference<>();
        NativeImportEvidence.Collector evidence=new NativeImportEvidence.Collector();
@@ -78,7 +108,7 @@ diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner
        importSession.getStatus().setListener(data -> {
          if(data.getImportStatus()==ImportStatus.FINISHED)
            completed.set(new String[]{data.getCharacterName(),data.getServer()});
-@@ -189,8 +220,11 @@
+@@ -189,8 +250,11 @@
            }
            evidence.observe(data.getCharacterName(),data.getServer(),data.getImportStatus()==ImportStatus.FINISHED,
                observedAt,groups);
@@ -90,7 +120,7 @@ diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner
          }
          if(progress!=null) progress.statusUpdate(data);
        });
-@@ -220,7 +254,17 @@
+@@ -220,7 +284,23 @@
        } catch(RuntimeException|LinkageError diagnosticFailure) {
          // Fail closed on missing/conflicting identity, without affecting the existing Result.
        }
@@ -99,11 +129,17 @@ diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner
 +      // Preserve every event (including unresolved duplicate witnesses) only when
 +      // the actual ordinary same-thread import completed the corresponding group.
 +      // This is still raw decoded evidence, not owner-bound publishable facts.
++      List<NormalImportDecodedObserver.Event> raw=observer.observations();
 +      if(nativeEvidence!=null) {
-+        for(NormalImportDecodedObserver.Event event:observer.observations()) {
++        for(NormalImportDecodedObserver.Event event:raw) {
 +          if(groupCompleted(nativeEvidence,event.group)) observed.add(event);
 +        }
 +      }
++      // The GUI and service use this same import entry point. Report capture
++      // availability even when no owner-bound stock/quest facts can be exported.
++      // Diagnostic failure must not stop a completed ordinary import.
++      try { LOG.info(decodedSummary(nativeEvidence,raw)); }
++      catch(RuntimeException|LinkageError diagnosticFailure) { /* preserve normal import */ }
 +      return new Result(identity[0],identity[1],startedAt,null,nativeEvidence,observed);
 +      }
      } finally { memory.dispose(); }
