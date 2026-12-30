@@ -16,7 +16,7 @@ obtained once from the official distribution and stored inside the checkout.
 
 ## Clone and prepare the local runtime
 
-    git clone --branch feature/home-assistant-mqtt https://github.com/VPelt/lotro-companion.git
+    git clone --branch master https://github.com/VPelt/lotro-companion.git
     cd lotro-companion
     java tools/RunFromSource.java --prepare "C:\Downloads\LotRO Companion.zip"
 
@@ -66,6 +66,20 @@ the first development run and do not run the stock application in parallel.
 The working directory is the checkout-local runtime. No outside
 installation is required; any external user-data location specifically
 configured in existing preferences is not automatically migrated.
+
+The maintained integration branch is `master`: existing checkouts should use
+that branch in VS Code. No separate feature branch is needed for the standard
+MQTT exporter or the Windows background service.
+
+For Windows service packaging, run `java tools/RunFromSource.java --build-service`.
+This builds the service package without installing or starting it. Follow the
+[Windows service documentation](windows-background-service-design.md) for the
+explicit installer and ordinary service acceptance.
+
+Native quest/deed and inventory evidence is prepared, but the upstream
+extractor observer still needs to be integrated into the ordinary build and
+verified with an actual in-game import. See [observer status](native-observer-build-acceptance.md).
+Unknown evidence must remain unknown; this does not change the existing exported files.
 
 Read [home-assistant-mqtt.md](home-assistant-mqtt.md) to enable and test MQTT.
 Synchronization is stopped by default. Once enabled, the saved state resumes on subsequent launches; use Stop sync on the main window to disable it persistently.
