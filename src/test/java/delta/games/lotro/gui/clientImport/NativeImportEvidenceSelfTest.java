@@ -110,6 +110,51 @@ public final class NativeImportEvidenceSelfTest {
     collector=finishedCollector();
     collector.observe(CHARACTER,WORLD,false,210,statuses());
     check(snapshot(collector)==null,"late callback fails closed");
+    // Independent direct-source prerequisites: exactly one same-worker active group.
+    collector=newCollector();
+    progress=statuses();
+    progress.put(BAGS,ExtractableElementStatus.IN_PROGRESS);
+    check(NativeImportEvidence.uniqueActiveGroup(progress)==BAGS,"one active group");
+    collector.observe(CHARACTER,WORLD,false,120,progress);
+    terminal=statuses();
+    terminal.put(BAGS,ExtractableElementStatus.DONE);
+    terminal.put(QUESTS,ExtractableElementStatus.DONE);
+    collector.observe(CHARACTER,WORLD,true,200,terminal);
+    evidence=snapshot(collector);
+    check(evidence.directGroupCompleted(BAGS),"one active-to-done same-worker group");
+    check(!evidence.directGroupCompleted(QUESTS),"DONE-only is not direct source proof");
+
+    collector=newCollector();
+    progress.put(OWN,ExtractableElementStatus.IN_PROGRESS);
+    check(NativeImportEvidence.uniqueActiveGroup(progress)==null,"parallel groups ambiguous");
+    collector.observe(CHARACTER,WORLD,false,120,progress);
+    terminal.put(OWN,ExtractableElementStatus.DONE);
+    collector.observe(CHARACTER,WORLD,true,200,terminal);
+    evidence=snapshot(collector);
+    check(!evidence.directGroupCompleted(BAGS)&&!evidence.directGroupCompleted(OWN),"parallel group observations withheld");
+
+    collector=newCollector();
+    progress.remove(OWN);
+    collector.observe(CHARACTER,WORLD,false,110,progress);
+    collector.observe(CHARACTER,WORLD,false,130,statuses());
+    collector.observe(CHARACTER,WORLD,true,200,terminal);
+    check(!snapshot(collector).directGroupCompleted(BAGS),"missing active status cannot bridge a gap");
+
+    collector=newCollector();
+    collector.observe(CHARACTER,WORLD,false,110,progress);
+    collector.observe(CHARACTER,WORLD,false,120,terminal);
+    collector.observe(CHARACTER,WORLD,false,130,progress);
+    collector.observe(CHARACTER,WORLD,true,200,terminal);
+    check(!snapshot(collector).directGroupCompleted(BAGS),"restarted group withheld");
+
+    NativeImportEvidence.Collector otherThreadCollector=newCollector();
+    final Map<ExtractableElement,ExtractableElementStatus> otherThreadProgress=progress;
+    Thread foreignWorker=new Thread(() -> otherThreadCollector.observe(CHARACTER,WORLD,false,120,otherThreadProgress));
+    foreignWorker.start();
+    try { foreignWorker.join(); } catch(InterruptedException e) { throw new AssertionError(e); }
+    otherThreadCollector.observe(CHARACTER,WORLD,true,200,terminal);
+    evidence=snapshot(otherThreadCollector);
+    check(evidence!=null&&!evidence.directGroupCompleted(BAGS),"foreign callback keeps diagnostics but never authorizes direct rows");
     System.out.println("NativeImportEvidenceSelfTest passed");
   }
 }
