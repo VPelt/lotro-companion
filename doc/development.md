@@ -76,10 +76,17 @@ This builds the service package without installing or starting it. Follow the
 [Windows service documentation](windows-background-service-design.md) for the
 explicit installer and ordinary service acceptance.
 
-Native quest/deed and inventory evidence is prepared, but the upstream
-extractor observer still needs to be integrated into the ordinary build and
-verified with an actual in-game import. See [observer status](native-observer-build-acceptance.md).
-Unknown evidence must remain unknown; this does not change the existing exported files.
+The normal VS Code build and service packaging now compile the pinned native
+extractor observer automatically. On the first build, Git downloads exactly
+extractor 5.30 commit `9a5a462ae78451b631fda4365e53d12746c2fa67` into the
+ignored local build cache; subsequent builds reuse it. Both checked-in patches
+are applied only in disposable build directories and the original extractor
+JAR is excluded from the compiled application and service classpaths.
+No extra checkout, manual patch, GUI settings or dependency installation is needed.
+The runtime still requires the matching official 24.12 / extractor 5.30 distribution.
+Actual in-game objective/stock capture and evidence binding remain to be verified;
+unknown evidence stays unknown and existing export files are unchanged.
+See [observer status](native-observer-build-acceptance.md).
 
 Read [home-assistant-mqtt.md](home-assistant-mqtt.md) to enable and test MQTT.
 Synchronization is stopped by default. Once enabled, the saved state resumes on subsequent launches; use Stop sync on the main window to disable it persistently.
