@@ -28,6 +28,12 @@ public class RunFromSource {
   private static final String PAHO_CLASS = "org/eclipse/paho/client/mqttv3/MqttClient.class";
   private static final String PAHO_NAME = "org.eclipse.paho.client.mqttv3-1.2.5.jar";
   private static final String PAHO_URL = "https://repo.maven.apache.org/maven2/org/eclipse/paho/org.eclipse.paho.client.mqttv3/1.2.5/" + PAHO_NAME;
+  // The checked-in patches are bound to this exact public upstream source revision.
+  private static final String EXTRACTOR_REV = "9a5a462ae78451b631fda4365e53d12746c2fa67";
+  private static final String EXTRACTOR_REPO = "https://github.com/LotroCompanion/lotro-data-extractor.git";
+  private static final String EXTRACTOR_JAR = "delta-lotro-data-extractor-5.30.jar";
+  private static final String EXTRACTOR_CLASS = "delta/games/lotro/extractors/items/BagsExtractor.class";
+  private static final String IMPORT_RUNNER = "src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner.java";
 
   public static void main(String[] args) throws Exception {
     if(Arrays.asList(args).contains("--help")) {
@@ -65,7 +71,7 @@ public class RunFromSource {
     System.out.println("Using Companion runtime: "+install);
     if(!Files.isRegularFile(src.resolve("delta/games/lotro/Main.java")) ||
         !Files.isRegularFile(src.resolve("delta/games/lotro/integration/mqtt/HomeAssistantMqttExport.java")))
-      throw new IOException("Run from the checkout of the MQTT branch.");
+      throw new IOException("Run from the Companion source checkout (master).");
     if(ToolProvider.getSystemJavaCompiler()==null) throw new IOException("Use a full JDK 17+, not a JRE.");
     if(!Files.isDirectory(resources)) throw new IOException("Checkout has no source resources.");
     if(!Files.isDirectory(install.resolve("data"))) throw new IOException("Companion game data directory not found.");
@@ -76,19 +82,24 @@ public class RunFromSource {
     Path paho=providedPaho==null?downloadPaho(build):providedPaho;
     if(!hasEntry(paho,PAHO_CLASS)) throw new IOException("The Paho dependency is not the expected MQTT v3 client JAR.");
     libs.add(paho);
-    String cp=join(libs);
-    List<Path> sources;
-    try(Stream<Path> paths=Files.walk(src)) {
-      sources=paths.filter(p->Files.isRegularFile(p)&&p.toString().endsWith(".java"))
-        .sorted().collect(Collectors.toList());
-    }
+    // Build the observer into the same ordinary application and service classes.
+    // Never leave the original extractor JAR beside the compiled replacement.
+    removeStockExtractor(libs);
     Path servicePackage=buildService?Files.createTempDirectory(build,"service-"):null;
     Path classes=buildService?Files.createDirectory(servicePackage.resolve("classes")):Files.createTempDirectory(build,"classes-");
-    List<String> options=new ArrayList<>(Arrays.asList("--release","8","-g","-proc:none","-encoding","UTF-8","-classpath",cp,"-d",classes.toString()));
-    sources.forEach(p->options.add(p.toString()));
-    System.out.println("Compiling "+sources.size()+" Java source files against "+libs.size()+" libraries/resources.");
-    int code=ToolProvider.getSystemJavaCompiler().run(null,System.out,System.err,options.toArray(new String[0]));
-    if(code!=0) throw new IOException("Source build failed. Check the installed dependency versions against pom.xml.");
+    Path observerStage=Files.createTempDirectory(build,"observer-sources-");
+    try {
+      List<Path> sources=observerSources(repo,build,observerStage);
+      List<String> options=new ArrayList<>(Arrays.asList("--release","8","-g","-proc:none","-encoding","UTF-8","-classpath",join(libs),"-d",classes.toString()));
+      sources.forEach(p->options.add(p.toString()));
+      System.out.println("Compiling "+sources.size()+" Java source files (including extractor observer) against "+libs.size()+" libraries/resources.");
+      int code=ToolProvider.getSystemJavaCompiler().run(null,System.out,System.err,options.toArray(new String[0]));
+      if(code!=0) throw new IOException("Source build failed. Check the installed dependency versions against pom.xml.");
+      if(!Files.isRegularFile(classes.resolve("delta/games/lotro/extractors/evidence/NormalImportDecodedObserver.class")))
+        throw new IOException("Build did not produce the native extraction observer.");
+    } finally {
+      deleteStage(observerStage);
+    }
     if(!Files.isRegularFile(classes.resolve(MAIN_CLASS)) || !Files.isRegularFile(classes.resolve(CONTROLLER)))
       throw new IOException("Build did not produce the Companion main class and import controller.");
     System.out.println("Source build successful: "+classes);
@@ -124,6 +135,121 @@ public class RunFromSource {
     if(exit!=0) System.exit(exit);
   }
 
+
+  private static void removeStockExtractor(List<Path> libs) throws IOException {
+    List<Path> candidates=new ArrayList<>();
+    for(Path p:libs) {
+      if(Files.isRegularFile(p)&&hasEntry(p,EXTRACTOR_CLASS)) candidates.add(p);
+    }
+    if(candidates.size()!=1||!EXTRACTOR_JAR.equals(candidates.get(0).getFileName().toString()))
+      throw new IOException("Expected exactly one extractor dependency "+EXTRACTOR_JAR+" for the pinned observer build. Check the official 24.12 runtime.");
+    libs.remove(candidates.get(0));
+  }
+
+  /** A bare, commit-pinned source cache; no moving branch or system installation. */
+  private static Path extractorCache(Path build) throws Exception {
+    Path cache=build.resolve("extractor-source-5.30.git");
+    if(Files.isDirectory(cache)) {
+      verifyExtractorCommit(cache);
+      return cache;
+    }
+    Path staging=Files.createTempDirectory(build,"extractor-fetch-");
+    try {
+      System.out.println("Fetching pinned LOTRO extractor 5.30 source (first build only).");
+      git(staging,"init","--bare","--quiet");
+      git(staging,"fetch","--quiet","--depth=1","--no-tags",EXTRACTOR_REPO,EXTRACTOR_REV);
+      verifyExtractorCommit(staging);
+      // Publish only the verified complete cache. Another concurrent build may win.
+      try { Files.move(staging,cache); }
+      catch(FileAlreadyExistsException|DirectoryNotEmptyException race) { verifyExtractorCommit(cache); }
+      return cache;
+    } finally {
+      if(Files.exists(staging)) deleteStage(staging);
+    }
+  }
+
+  private static void verifyExtractorCommit(Path cache) throws Exception {
+    if(!EXTRACTOR_REV.equals(git(cache,"rev-parse","--verify",EXTRACTOR_REV+"^{commit}").trim()))
+      throw new IOException("Pinned extractor source commit is not available in the local build cache.");
+  }
+
+  private static String git(Path directory,String... arguments) throws Exception {
+    List<String> command=new ArrayList<>();
+    command.add("git");
+    command.addAll(Arrays.asList(arguments));
+    Path output=Files.createTempFile("companion-git-",".log");
+    try {
+      ProcessBuilder builder=new ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true).redirectOutput(output.toFile());
+      builder.environment().put("GIT_TERMINAL_PROMPT","0");
+      Process process=builder.start();
+      if(!process.waitFor(120,java.util.concurrent.TimeUnit.SECONDS)) {
+        process.destroyForcibly();
+        process.waitFor();
+        throw new IOException("Git observer build step timed out; retry the normal build.");
+      }
+      if(Files.size(output)>65536) throw new IOException("Unexpected Git build output size.");
+      String result=Files.readString(output,StandardCharsets.UTF_8);
+      if(process.exitValue()!=0) throw new IOException("Git observer build step failed ("+process.exitValue()+"): "+result.trim());
+      return result;
+    } finally { Files.deleteIfExists(output); }
+  }
+
+  private static List<Path> observerSources(Path repo,Path build,Path staging) throws Exception {
+    Path cache=extractorCache(build);
+    Path archive=staging.resolve("extractor.zip");
+    git(cache,"archive","--format=zip","--output="+archive,EXTRACTOR_REV,"src/main/java");
+    Path extractor=Files.createDirectory(staging.resolve("extractor"));
+    long bytes=0;
+    int files=0;
+    try(ZipInputStream zip=new ZipInputStream(Files.newInputStream(archive))) {
+      for(ZipEntry entry;(entry=zip.getNextEntry())!=null;) {
+        String name=entry.getName().replace('\\','/');
+        Path output=extractor.resolve(name).normalize();
+        if(name.contains(":")||!output.startsWith(extractor)||output.equals(extractor))
+          throw new IOException("Unsafe extractor source archive path.");
+        if(entry.isDirectory()) { Files.createDirectories(output); continue; }
+        if(!name.startsWith("src/main/java/")||!name.endsWith(".java")||++files>200)
+          throw new IOException("Unexpected file in pinned extractor source archive.");
+        byte[] content=zip.readNBytes(512*1024+1);
+        bytes+=content.length;
+        if(content.length>512*1024||bytes>4*1024*1024) throw new IOException("Extractor source archive exceeds expected size.");
+        Files.createDirectories(output.getParent());
+        Files.write(output,content,StandardOpenOption.CREATE_NEW);
+      }
+    }
+    Path caller=Files.createDirectory(staging.resolve("companion"));
+    Path callerPath=caller.resolve(IMPORT_RUNNER);
+    Files.createDirectories(callerPath.getParent());
+    Files.copy(repo.resolve(IMPORT_RUNNER),callerPath);
+    // Work in disposable isolated Git roots; never patch the checked-out sources.
+    applyObserverPatch(extractor,repo.resolve("doc/patches/lotro-data-extractor-5.30-normal-decoded-observer.patch"));
+    applyObserverPatch(caller,repo.resolve("doc/patches/companion-normal-import-observer-5.30.patch"));
+    List<Path> sources=javaSources(repo.resolve("src/main/java"));
+    if(!sources.remove(repo.resolve(IMPORT_RUNNER))) throw new IOException("Ordinary import runner source is missing.");
+    sources.add(callerPath);
+    sources.addAll(javaSources(extractor.resolve("src/main/java")));
+    return sources;
+  }
+
+  private static void applyObserverPatch(Path working,Path patch) throws Exception {
+    if(!Files.isRegularFile(patch)) throw new IOException("Missing checked-in observer patch: "+patch.getFileName());
+    git(working,"init","--quiet");
+    git(working,"apply","--check",patch.toString());
+    git(working,"apply",patch.toString());
+  }
+
+  private static List<Path> javaSources(Path root) throws IOException {
+    try(Stream<Path> paths=Files.walk(root)) {
+      return paths.filter(p->Files.isRegularFile(p)&&p.toString().endsWith(".java"))
+        .sorted().collect(Collectors.toList());
+    }
+  }
+
+  private static void deleteStage(Path stage) throws IOException {
+    try(Stream<Path> paths=Files.walk(stage)) {
+      for(Path p:paths.sorted(Comparator.reverseOrder()).collect(Collectors.toList())) Files.deleteIfExists(p);
+    }
+  }
 
   /** Owner-built artifact; no SCM writes, service registration or credentials here. */
   private static void prepareServicePackage(Path repo,Path install,Path servicePackage,Path classes,
