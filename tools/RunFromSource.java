@@ -214,13 +214,19 @@ public class RunFromSource {
         bytes+=content.length;
         if(content.length>512*1024||bytes>4*1024*1024) throw new IOException("Extractor source archive exceeds expected size.");
         Files.createDirectories(output.getParent());
-        Files.write(output,content,StandardOpenOption.CREATE_NEW);
+        // git archive can use CRLF when the host Git has autocrlf enabled.
+        // Match the LF patch inputs without altering the pinned cache.
+        String source=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(content)).toString();
+        Files.writeString(output,source.replace("\r\n","\n"),StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
       }
     }
     Path caller=Files.createDirectory(staging.resolve("companion"));
     Path callerPath=caller.resolve(IMPORT_RUNNER);
     Files.createDirectories(callerPath.getParent());
-    Files.copy(repo.resolve(IMPORT_RUNNER),callerPath);
+    // Git for Windows can check tracked text out as CRLF. The pinned extractor
+    // archive uses LF, so normalize the disposable caller and patches to LF.
+    // The user's actual checkout stays untouched.
+    Files.writeString(callerPath,lfText(repo.resolve(IMPORT_RUNNER)),StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
     // Work in disposable isolated Git roots; never patch the checked-out sources.
     applyObserverPatch(extractor,repo.resolve("doc/patches/lotro-data-extractor-5.30-normal-decoded-observer.patch"));
     applyObserverPatch(caller,repo.resolve("doc/patches/companion-normal-import-observer-5.30.patch"));
@@ -233,9 +239,17 @@ public class RunFromSource {
 
   private static void applyObserverPatch(Path working,Path patch) throws Exception {
     if(!Files.isRegularFile(patch)) throw new IOException("Missing checked-in observer patch: "+patch.getFileName());
-    git(working,"init","--quiet");
-    git(working,"apply","--check",patch.toString());
-    git(working,"apply",patch.toString());
+    Path normalized=Files.createTempFile(working,"observer-patch-",".patch");
+    try {
+      Files.writeString(normalized,lfText(patch),StandardCharsets.UTF_8);
+      git(working,"init","--quiet");
+      git(working,"-c","core.autocrlf=false","apply","--check",normalized.toString());
+      git(working,"-c","core.autocrlf=false","apply",normalized.toString());
+    } finally { Files.deleteIfExists(normalized); }
+  }
+
+  private static String lfText(Path path) throws IOException {
+    return Files.readString(path,StandardCharsets.UTF_8).replace("\r\n","\n");
   }
 
   private static List<Path> javaSources(Path root) throws IOException {
