@@ -1,0 +1,111 @@
+diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner.java b/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner.java
+--- a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner.java
++++ b/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner.java
+@@ -1,6 +1,8 @@
+ package delta.games.lotro.gui.clientImport;
+ 
+ import java.io.File;
++import java.util.ArrayList;
++import java.util.Collections;
+ import java.util.EnumMap;
+ import java.util.List;
+ import java.util.Map;
+@@ -17,6 +19,7 @@
+ import delta.games.lotro.character.CharacterSummary;
+ import delta.games.lotro.character.io.xml.CharacterSummaryXMLParser;
+ import delta.games.lotro.dat.data.DataFacade;
++import delta.games.lotro.extractors.evidence.NormalImportDecodedObserver;
+ import delta.games.lotro.memory.extraction.ExtractableElement;
+ import delta.games.lotro.memory.extraction.MemoryExtractionSession;
+ import delta.games.lotro.memory.extraction.extractors.MainExtractor;
+@@ -44,15 +47,18 @@
+     public final long startedAt;
+     // Internal diagnostic only; not part of any export or MQTT payload.
+     final NativeImportEvidence nativeEvidence;
+-    private Result(String character,String world,long startedAt,String error,NativeImportEvidence nativeEvidence) {
++    final List<NormalImportDecodedObserver.Event> decodedEvidence;
++    private Result(String character,String world,long startedAt,String error,NativeImportEvidence nativeEvidence,
++        List<NormalImportDecodedObserver.Event> decodedEvidence) {
+       this.character=character;
+       this.world=world;
+       this.startedAt=startedAt;
+       this.error=error;
+       this.nativeEvidence=nativeEvidence;
++      this.decodedEvidence=Collections.unmodifiableList(new ArrayList<>(decodedEvidence));
+     }
+     public boolean succeeded() { return error==null; }
+-    static Result error(String message) { return new Result(null,null,0,message,null); }
++    static Result error(String message) { return new Result(null,null,0,message,null,Collections.emptyList()); }
+   }
+ 
+   /** A null selection requests fresh process discovery. Never guess between multiple clients. */
+@@ -157,6 +163,30 @@
+     }
+   }
+ 
++  private static NormalImportDecodedObserver.Group observerGroup(ExtractableElement element) {
++    if(element==null)return null;
++    switch(element) {
++      case BAGS:return NormalImportDecodedObserver.Group.BAGS;
++      case OWN_VAULT:return NormalImportDecodedObserver.Group.OWN_VAULT;
++      case SHARED_VAULT:return NormalImportDecodedObserver.Group.SHARED_VAULT;
++      case QUESTS_STATUS:return NormalImportDecodedObserver.Group.QUESTS;
++      case DEEDS_STATUS:return NormalImportDecodedObserver.Group.DEEDS;
++      default:return null;
++    }
++  }
++
++  private static boolean groupCompleted(NativeImportEvidence evidence, NormalImportDecodedObserver.Group group) {
++    if(evidence==null)return false;
++    switch(group) {
++      case BAGS:return evidence.directGroupCompleted(ExtractableElement.BAGS);
++      case OWN_VAULT:return evidence.directGroupCompleted(ExtractableElement.OWN_VAULT);
++      case SHARED_VAULT:return evidence.directGroupCompleted(ExtractableElement.SHARED_VAULT);
++      case QUESTS:return evidence.directGroupCompleted(ExtractableElement.QUESTS_STATUS);
++      case DEEDS:return evidence.directGroupCompleted(ExtractableElement.DEEDS_STATUS);
++      default:return false;
++    }
++  }
++
+   private static Result extract(LotroProcess selection,ImportConfiguration config,ImportStatusListener progress) throws Exception {
+     DataFacade facade=DatInterface.getInstance().getFacade();
+     LotroProcess process=selection;
+@@ -173,6 +203,7 @@
+       ImportSession importSession=new ImportSession(config);
+       AtomicReference<String[]> completed=new AtomicReference<>();
+       NativeImportEvidence.Collector evidence=new NativeImportEvidence.Collector();
++      try(NormalImportDecodedObserver.Scope observer=NormalImportDecodedObserver.begin()) {
+       importSession.getStatus().setListener(data -> {
+         if(data.getImportStatus()==ImportStatus.FINISHED)
+           completed.set(new String[]{data.getCharacterName(),data.getServer()});
+@@ -189,8 +220,11 @@
+           }
+           evidence.observe(data.getCharacterName(),data.getServer(),data.getImportStatus()==ImportStatus.FINISHED,
+               observedAt,groups);
++          observer.activeGroup(data.getImportStatus()==ImportStatus.FINISHED?null:
++              observerGroup(NativeImportEvidence.uniqueActiveGroup(groups)));
+         } catch(RuntimeException|LinkageError diagnosticFailure) {
+           evidence.invalidate();
++          observer.invalidate();
+         }
+         if(progress!=null) progress.statusUpdate(data);
+       });
+@@ -220,7 +254,17 @@
+       } catch(RuntimeException|LinkageError diagnosticFailure) {
+         // Fail closed on missing/conflicting identity, without affecting the existing Result.
+       }
+-      return new Result(identity[0],identity[1],startedAt,null,nativeEvidence);
++      List<NormalImportDecodedObserver.Event> observed=new ArrayList<>();
++      // Preserve every event (including unresolved duplicate witnesses) only when
++      // the actual ordinary same-thread import completed the corresponding group.
++      // This is still raw decoded evidence, not owner-bound publishable facts.
++      if(nativeEvidence!=null) {
++        for(NormalImportDecodedObserver.Event event:observer.observations()) {
++          if(groupCompleted(nativeEvidence,event.group)) observed.add(event);
++        }
++      }
++      return new Result(identity[0],identity[1],startedAt,null,nativeEvidence,observed);
++      }
+     } finally { memory.dispose(); }
+   }
+ }
