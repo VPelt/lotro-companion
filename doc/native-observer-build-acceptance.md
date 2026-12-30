@@ -1,5 +1,13 @@
 # Native observer: gecompileerde bronvariant (#2/#3)
 
+## Actueel — normale build op master (30 december 20:34 CET)
+
+[fbcfda3](https://github.com/VPelt/lotro-companion/commit/fbcfda3362a59d63a09ab4af48b9e06fd8305882) maakt de native observer onderdeel van de bestaande **Build / Build and run / F5 / --build-service**-route. Gelijktijdige build van 908 hoofdbronnen met echte Java8 boot API en lokale distributiebibliotheken: 1757/1757 classfiles v52, 27 bestaande waarschuwingen, exit 0. De echte bronvoorbereider is getest met de eerder gepinde lokale Git-cache; stock extractor-JAR verwijderd, één gepatchte caller, originele checkoutbytes niet gewijzigd. NativeImportEvidenceSelfTest geslaagd. De eerste online fetch en Windows JDK-build zijn nog niet op Voyager uitgevoerd.
+
+Gebruik uitsluitend master in VS Code en start de normale bronbuild. De bronlauncher haalt éénmaal de exacte publieke extractor-revisie op in de bestaande genegeerde buildcache en past beide patches toe in tijdelijke buildmappen. De oude extractor-JAR gaat niet mee in de runtime-classpath. Dezelfde samengestelde classes worden voor GUI en SCM-service gebruikt. De ongewijzigde Maven-route blijft de stockvariant. De gecompileerde observer levert nog ruwe diagnostiek; operationele MQTT objective- en containerfeiten blijven onbekend totdat de echte capture/identity/attempt-binding bewezen is. Geen wijziging aan bestaande Companion-exportbestanden.
+
+## Historisch bewijs — eerder afzonderlijk gebouwde bronvariant
+
 De normale cumulatieve branch blijft werken tegen de oorspronkelijke extractor 5.30 zonder wijzigingen in afhankelijkheden. Deze **aparte bronvariant** voegt de publieke observer aan de bestaande extractor én de gewone `ClientImportRunner` toe. Er is geen nieuwe GUI, instelling, proces, game-read, exportbestand of MQTT-route.
 
 ## Volledige bronbuild
