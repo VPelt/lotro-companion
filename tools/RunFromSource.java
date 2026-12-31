@@ -287,6 +287,9 @@ public class RunFromSource {
     Files.write(servicePackage.resolve("service.args"),options,StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
     Files.writeString(servicePackage.resolve("service-java.txt"),java.toRealPath().toString(),StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
     Files.writeString(servicePackage.resolve("service-account.txt"),account,StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
+    // Only completed packages are selected by the VS Code install task.
+    Files.writeString(servicePackage.resolveSibling("service-latest.txt"),
+        servicePackage.toRealPath().toString()+System.lineSeparator(),StandardCharsets.UTF_8);
     System.out.println("Windows service package (not installed): "+servicePackage);
     System.out.println("Close Companion and use the explicit admin installation step in doc/windows-background-service-design.md.");
   }

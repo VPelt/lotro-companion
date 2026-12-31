@@ -148,6 +148,73 @@
         }
       },
       "detail": "Build, then launch the application with a local-only suspended JDWP listener."
+    },
+    {
+      "label": "Companion: Build Windows service",
+      "type": "process",
+      "command": "java",
+      "args": [
+        "tools/RunFromSource.java",
+        "--build-service"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      },
+      "problemMatcher": {
+        "owner": "companion-javac",
+        "source": "javac",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "^(.+\\.java):(\\d+): (error|warning): (.*)$",
+          "file": 1,
+          "line": 2,
+          "severity": 3,
+          "message": 4
+        }
+      },
+      "detail": "Build the Windows service package as the normal Companion user. Remembers the last successful package; does not install or start the service.",
+      "group": "build"
+    },
+    {
+      "label": "Companion: Install Windows service",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-File",
+        "tools/InstallLatestWindowsService.ps1"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      },
+      "problemMatcher": [],
+      "detail": "Install the last successful Windows service package. Windows requests administrator approval only for installation. Close the Companion GUI first; existing service registrations are not overwritten."
+    },
+    {
+      "label": "Companion: Build and install Windows service",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "Companion: Build Windows service",
+        "Companion: Install Windows service"
+      ],
+      "problemMatcher": [],
+      "detail": "Build as the normal user, then launch the one-time Windows service installer if the build succeeds."
     }
   ],
   "inputs": [

@@ -105,7 +105,19 @@ Existing app controls now switch automatically: on initially proven SCM absence 
 
 ### Owner-run installation (one coherent app review)
 
-On Voyager, first review and pull/check out `feature/windows-background-service` yourself in VS Code; do not overwrite local edits. These instructions are for the completed source candidate after owner review, not actions already executed here. Normal runtime and administrator-only installation were approved on 29 Dec. Use normal PowerShell in the existing Companion checkout to build the service artifact, reusing the existing cached Paho dependency:
+On Voyager, pull Victor's fork `master` yourself in VS Code; do not overwrite local edits. These instructions are for the completed source candidate after owner review, not actions already executed here. Normal runtime and administrator-only installation were approved on 29 Dec. ### VS Code tasks (recommended)
+
+Open the checkout in VS Code normally, close the Companion GUI before installation, and select **Terminal > Run Task**:
+
+- **Companion: Build Windows service** builds the versioned service package as your normal account and remembers its path.
+- **Companion: Install Windows service** installs the last successfully built package, with a Windows administrator approval prompt if needed. The existing installer asks for the normal Companion account password through Windows and does not overwrite an existing registration or start the service.
+- **Companion: Build and install Windows service** performs both steps in order, and does not run installation if the build fails.
+
+After successful installation, open Companion normally and use **Start service**. The previously built package remains available; this is the one-time installer, not an upgrade or replacement of an existing SCM registration. An unsuccessful new build does not replace the last successful package; use the combined task to always build before installing.
+
+### Manual alternative
+
+Use normal PowerShell in the existing Companion checkout to build the service artifact, reusing the existing cached Paho dependency:
 
 ```powershell
 cd 'C:\Gaming\LotRO Companion'
