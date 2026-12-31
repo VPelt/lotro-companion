@@ -39,7 +39,7 @@ diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner
    }
  
    /** A null selection requests fresh process discovery. Never guess between multiple clients. */
-@@ -157,6 +163,60 @@
+@@ -157,6 +163,61 @@
      }
    }
  
@@ -71,7 +71,7 @@ diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner
 +   * not inventory totals, objective progress, or proof of coverage. No IDs,
 +   * character names, item names or values are logged. */
 +  static String decodedSummary(NativeImportEvidence evidence,
-+      List<NormalImportDecodedObserver.Event> raw) {
++      List<NormalImportDecodedObserver.Event> raw, NormalImportDecodedObserver.Scope observer) {
 +    Map<NormalImportDecodedObserver.Group,Integer> rows=new EnumMap<>(NormalImportDecodedObserver.Group.class);
 +    Map<NormalImportDecodedObserver.Group,Integer> positive=new EnumMap<>(NormalImportDecodedObserver.Group.class);
 +    for(NormalImportDecodedObserver.Event event:raw) {
@@ -87,6 +87,7 @@ diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner
 +    for(NormalImportDecodedObserver.Group group:NormalImportDecodedObserver.Group.values()) {
 +      summary.append("; ").append(group.name()).append(" group=")
 +          .append(groupCompleted(evidence,group)?"completed":"unverified")
++          .append(", observer=").append(observer.observationStatus(group).name())
 +          .append(", decodedRows=").append(rows.getOrDefault(group,0));
 +      if(group==NormalImportDecodedObserver.Group.BAGS ||
 +          group==NormalImportDecodedObserver.Group.OWN_VAULT ||
@@ -100,7 +101,7 @@ diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner
    private static Result extract(LotroProcess selection,ImportConfiguration config,ImportStatusListener progress) throws Exception {
      DataFacade facade=DatInterface.getInstance().getFacade();
      LotroProcess process=selection;
-@@ -173,6 +233,7 @@
+@@ -173,6 +234,7 @@
        ImportSession importSession=new ImportSession(config);
        AtomicReference<String[]> completed=new AtomicReference<>();
        NativeImportEvidence.Collector evidence=new NativeImportEvidence.Collector();
@@ -108,7 +109,7 @@ diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner
        importSession.getStatus().setListener(data -> {
          if(data.getImportStatus()==ImportStatus.FINISHED)
            completed.set(new String[]{data.getCharacterName(),data.getServer()});
-@@ -189,8 +250,11 @@
+@@ -189,8 +251,11 @@
            }
            evidence.observe(data.getCharacterName(),data.getServer(),data.getImportStatus()==ImportStatus.FINISHED,
                observedAt,groups);
@@ -120,7 +121,7 @@ diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner
          }
          if(progress!=null) progress.statusUpdate(data);
        });
-@@ -220,7 +284,23 @@
+@@ -220,7 +285,23 @@
        } catch(RuntimeException|LinkageError diagnosticFailure) {
          // Fail closed on missing/conflicting identity, without affecting the existing Result.
        }
@@ -138,7 +139,7 @@ diff --git a/src/main/java/delta/games/lotro/gui/clientImport/ClientImportRunner
 +      // The GUI and service use this same import entry point. Report capture
 +      // availability even when no owner-bound stock/quest facts can be exported.
 +      // Diagnostic failure must not stop a completed ordinary import.
-+      try { LOG.info(decodedSummary(nativeEvidence,raw)); }
++      try { LOG.info(decodedSummary(nativeEvidence,raw,observer)); }
 +      catch(RuntimeException|LinkageError diagnosticFailure) { /* preserve normal import */ }
 +      return new Result(identity[0],identity[1],startedAt,null,nativeEvidence,observed);
 +      }
