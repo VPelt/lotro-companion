@@ -33,7 +33,9 @@ public final class HomeAssistantMqttExport {
   /** The result of forwarding one completed import. */
   public static final class Attempt {
     public final Outcome outcome;
-    private Attempt(Outcome outcome) { this.outcome=outcome; }
+    final boolean retryable;
+    private Attempt(Outcome outcome) { this(outcome,false); }
+    private Attempt(Outcome outcome,boolean retryable) { this.outcome=outcome; this.retryable=retryable; }
   }
 
   private static Attempt failed(Outcome outcome) { return new Attempt(outcome); }
@@ -68,7 +70,7 @@ public final class HomeAssistantMqttExport {
   /** Forward only fresh files from the actual identity supplied by the normal importer. */
   static synchronized Attempt afterImport(String character,String world,long startedAt,MqttSettings expected,
                                            java.util.function.BooleanSupplier stillCurrent) {
-    return afterImport(character,world,startedAt,expected,stillCurrent,MqttSessionCredentials::resolve,false);
+    return afterImport(character,world,startedAt,expected,stillCurrent,MqttSessionCredentials::resolve,false,null);
   }
 
   /** Normal-user service only. The caller must supply a positively proven live session
@@ -77,12 +79,53 @@ public final class HomeAssistantMqttExport {
   static synchronized Attempt afterBackgroundImport(String character,String world,long startedAt,
       MqttSettings expected,java.util.function.BooleanSupplier stillCurrent) {
     return afterImport(character,world,startedAt,expected,
-        ServiceRunIntent.captureGuard(expected,stillCurrent),MqttSessionCredentials::resolveBackground,true);
+        ServiceRunIntent.captureGuard(expected,stillCurrent),MqttSessionCredentials::resolveBackground,true,null);
+  }
+
+  /** Persist an authentic local export under the successful native import lease, before MQTT I/O. */
+  static synchronized boolean saveBackgroundImport(String character,String world,long startedAt,MqttSettings expected,
+      java.util.function.BooleanSupplier stillCurrent,PendingCharacterExports queue) throws Exception {
+    java.util.function.BooleanSupplier guard=ServiceRunIntent.captureGuard(expected,stillCurrent);
+    if(!guard.getAsBoolean()||!MqttSettings.validIdentity(character,world))return false;
+    CharacterFile toon=CharactersManager.getInstance().getToonById(world,character);
+    if(toon==null||!character.equalsIgnoreCase(toon.getName())||!world.equalsIgnoreCase(toon.getServerName()))
+      return false;
+    Path root=toon.getRootDir().toPath().toRealPath();
+    List<PendingCharacterExports.FileSnapshot> snapshots=new ArrayList<>();
+    int baseCount=CompanionSnapshot.GROUPS.length;
+    int total=baseCount+(expected.extended?CompanionSnapshot.EXTRA_GROUPS.length:0);
+    for(int i=0;i<total;i++) {
+      String group=i<baseCount?CompanionSnapshot.GROUPS[i]:CompanionSnapshot.EXTRA_GROUPS[i-baseCount];
+      String filename=i<baseCount?CompanionSnapshot.FILES[i]:CompanionSnapshot.EXTRA_FILES[i-baseCount];
+      try {
+        Path file=root.resolve(filename);
+        if(!Files.isRegularFile(file)||!file.toRealPath().getParent().equals(root))continue;
+        FileTime modified=Files.getLastModifiedTime(file);
+        if(modified.toMillis()<startedAt)continue;
+        byte[] xml=readBounded(file);
+        if(!modified.equals(Files.getLastModifiedTime(file)))continue;
+        snapshots.add(new PendingCharacterExports.FileSnapshot(group,modified.toInstant(),xml));
+      } catch(Exception failure) {
+        LOG.warning("Pending export skipped unavailable "+group+" source");
+      }
+    }
+    if(snapshots.isEmpty()||!guard.getAsBoolean())return false;
+    return queue.save(new PendingCharacterExports.Batch(world,character,PendingCharacterExports.route(expected),
+        startedAt,Instant.now(),snapshots),guard);
+  }
+
+  /** Send previously captured exact files without live-character access.
+   * Service run intent and unchanged destination are still required. */
+  static synchronized Attempt sendPendingBackground(PendingCharacterExports.Batch batch,MqttSettings expected,
+      java.util.function.BooleanSupplier active) {
+    return afterImport(batch.character,batch.world,batch.startedAt,expected,
+        ServiceRunIntent.captureGuard(expected,active),MqttSessionCredentials::resolveBackground,true,batch);
   }
 
   private static Attempt afterImport(String character,String world,long startedAt,MqttSettings expected,
       java.util.function.BooleanSupplier stillCurrent,
-      java.util.function.Function<MqttSettings,char[]> resolvePassword,boolean background) {
+      java.util.function.Function<MqttSettings,char[]> resolvePassword,boolean background,
+      PendingCharacterExports.Batch queued) {
     int[] published={0};
     Map<String,String> groupStatus=new LinkedHashMap<>();
     char[] password=new char[0];
@@ -97,12 +140,17 @@ public final class HomeAssistantMqttExport {
         report("Skipped","Import did not identify a valid character and world.");
         return failed(Outcome.SKIPPED);
       }
-      CharacterFile toon=CharactersManager.getInstance().getToonById(world,character);
-      if(toon==null||!character.equalsIgnoreCase(toon.getName())||
-          !world.equalsIgnoreCase(toon.getServerName())) {
-        report("Skipped","Skipped: imported character not found.");
-        LOG.warning("MQTT export skipped: imported character not found");
-        return failed(Outcome.SKIPPED);
+      CharacterFile toon=null;
+      if(queued!=null) {
+        if(!PendingCharacterExports.route(config).equals(queued.route))return failed(Outcome.SKIPPED);
+      } else {
+        toon=CharactersManager.getInstance().getToonById(world,character);
+        if(toon==null||!character.equalsIgnoreCase(toon.getName())||
+            !world.equalsIgnoreCase(toon.getServerName())) {
+          report("Skipped","Skipped: imported character not found.");
+          LOG.warning("MQTT export skipped: imported character not found");
+          return failed(Outcome.SKIPPED);
+        }
       }
 
       boolean canonical=config.exportProfile.equals("canonical");
@@ -110,7 +158,7 @@ public final class HomeAssistantMqttExport {
         report("Skipped","Character/world is not in the approved canonical identity crosswalk; no publication.");
         return failed(Outcome.SKIPPED);
       }
-      Path root=toon.getRootDir().toPath().toRealPath();
+      Path root=queued==null?toon.getRootDir().toPath().toRealPath():null;
       Map<String,byte[]> payloads=new LinkedHashMap<>();
       List<CanonicalObservation> observations=new ArrayList<>();
       List<String> observationGroups=new ArrayList<>();
@@ -122,23 +170,34 @@ public final class HomeAssistantMqttExport {
       for(int i=0;i<total;i++) {
         String group=i<baseCount?CompanionSnapshot.GROUPS[i]:CompanionSnapshot.EXTRA_GROUPS[i-baseCount];
         String filename=i<baseCount?CompanionSnapshot.FILES[i]:CompanionSnapshot.EXTRA_FILES[i-baseCount];
-        Path file=root.resolve(filename);
         try {
-          if(!Files.isRegularFile(file)||!file.toRealPath().getParent().equals(root)) {
-            groupStatus.put(group,"missing or not local");
-            continue;
+          FileTime modified;
+          byte[] xml;
+          if(queued!=null) {
+            PendingCharacterExports.FileSnapshot saved=queued.snapshots.get(group);
+            if(saved==null){groupStatus.put(group,"not captured");continue;}
+            modified=FileTime.from(saved.modifiedAt);
+            xml=saved.bytes();
+          } else {
+            Path file=root.resolve(filename);
+            if(!Files.isRegularFile(file)||!file.toRealPath().getParent().equals(root)) {
+              groupStatus.put(group,"missing or not local");
+              continue;
+            }
+            modified=Files.getLastModifiedTime(file);
+            if(modified.toMillis()<startedAt) {
+              groupStatus.put(group,"not freshly imported");
+              continue;
+            }
+            xml=readBounded(file);
+            if(!modified.equals(Files.getLastModifiedTime(file))) throw new IllegalStateException("File changed during read");
           }
-          FileTime modified=Files.getLastModifiedTime(file);
-          if(modified.toMillis()<startedAt) {
-            groupStatus.put(group,"not freshly imported");
-            continue;
-          }
-          byte[] xml=readBounded(file);
-          if(!modified.equals(Files.getLastModifiedTime(file))) throw new IllegalStateException("File changed during read");
-          String date=modified.toInstant().atZone(ZoneId.systemDefault()).toLocalDate().toString();
+          ZoneId observedZone=queued==null?ZoneId.systemDefault():ZoneId.of(queued.zone);
+          String date=modified.toInstant().atZone(observedZone).toLocalDate().toString();
           if(canonical) {
+            Instant sentAt=Instant.now(),exportAt=queued==null?sentAt:queued.capturedAt;
             CanonicalObservation.Result result=CanonicalObservation.convert(config.canonical,group,xml,character,world,
-                Instant.ofEpochMilli(startedAt),modified.toInstant(),Instant.now(),ZoneId.systemDefault());
+                Instant.ofEpochMilli(startedAt),modified.toInstant(),exportAt,sentAt,observedZone);
             if(observations.size()+result.messages.size()>CanonicalObservation.MAX_MESSAGES)
               throw new IllegalArgumentException("Canonical batch exceeds limit");
             if(result.messages.isEmpty()) {
@@ -188,7 +247,7 @@ public final class HomeAssistantMqttExport {
           report("Canonical forwarding incomplete","Confirmed "+canonicalConfirmed[0]+"/"+observations.size()+
               " observation(s). "+MqttTransport.describe(e)+formatGroupStatus(groupStatus));
           LOG.warning("Canonical MQTT export incomplete; normal import unaffected");
-          return failed(Outcome.FAILED);
+          return new Attempt(Outcome.FAILED,MqttTransport.retryablePublicationFailure(e));
         }
         boolean all=canonicalConfirmed[0]==observations.size();
         report(all?"Canonical confirmed":"Canonical incomplete","Confirmed "+canonicalConfirmed[0]+"/"+observations.size()+
@@ -215,7 +274,7 @@ public final class HomeAssistantMqttExport {
       report("Export failed","Export failed"+(published[0]>0?" after "+published[0]+" snapshot(s)":"")+". "+
           MqttTransport.describe(e)+formatGroupStatus(groupStatus));
       LOG.warning("MQTT export failed ("+e.getClass().getSimpleName()+"); normal import is unaffected");
-      return failed(Outcome.FAILED);
+      return new Attempt(Outcome.FAILED,MqttTransport.retryablePublicationFailure(e));
     } finally { Arrays.fill(password,'\0'); }
   }
 

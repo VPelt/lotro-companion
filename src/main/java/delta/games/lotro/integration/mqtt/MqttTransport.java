@@ -184,6 +184,27 @@ final class MqttTransport {
         code==MqttException.REASON_CODE_SERVER_CONNECT_ERROR;
   }
 
+  /** Only transient transport/confirmation failure triggers additional short queue retries. */
+  static boolean retryablePublicationFailure(Throwable failure) {
+    boolean transientFailure=false;
+    for(Throwable e=failure;e!=null;e=e.getCause()) {
+      if(e instanceof SSLException || e instanceof MissingPasswordException || e instanceof IllegalArgumentException)return false;
+      if(e instanceof UnconfirmedWriteException) {
+        String disposition=((UnconfirmedWriteException)e).disposition;
+        return disposition==null||"not_ready".equals(disposition);
+      }
+      if(e instanceof MqttException) {
+        int code=((MqttException)e).getReasonCode();
+        if(code==MqttException.REASON_CODE_FAILED_AUTHENTICATION||code==MqttException.REASON_CODE_NOT_AUTHORIZED||
+            code==MqttException.REASON_CODE_SSL_CONFIG_ERROR||code==MqttException.REASON_CODE_INVALID_PROTOCOL_VERSION)return false;
+        transientFailure=true;
+      }
+      if(e instanceof java.net.ConnectException||e instanceof java.net.UnknownHostException||e instanceof java.net.SocketTimeoutException)transientFailure=true;
+      if(e.getCause()==e)break;
+    }
+    return transientFailure;
+  }
+
   // Strictly parse the small B3 ACK shape without accepting unknown or duplicate keys.
   static String validAck(String expected,byte[] payload) {
     String value=new String(payload,StandardCharsets.UTF_8).trim();

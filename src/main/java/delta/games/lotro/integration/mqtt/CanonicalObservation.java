@@ -33,8 +33,16 @@ final class CanonicalObservation {
 
   static Result convert(CanonicalProfile profile,String group,byte[] xml,String character,String world,
       Instant captureStart,Instant fileWrittenAt,Instant exportAt,ZoneId zone) throws Exception {
+    return convert(profile,group,xml,character,world,captureStart,fileWrittenAt,exportAt,exportAt,zone);
+  }
+
+  /** Queued exports preserve the actual captured import time, while the
+   * transport sentAt reflects this upload attempt. */
+  static Result convert(CanonicalProfile profile,String group,byte[] xml,String character,String world,
+      Instant captureStart,Instant fileWrittenAt,Instant exportAt,Instant sentAt,ZoneId zone) throws Exception {
     String subject=profile.subject(world,character);
     if(subject==null) throw new IllegalArgumentException("Unregistered character/world");
+    if(sentAt.isBefore(exportAt)) throw new IllegalArgumentException("Upload precedes captured export");
     if(fileWrittenAt.isBefore(captureStart)||exportAt.isBefore(fileWrittenAt))
       throw new IllegalArgumentException("Not a fresh proven import interval");
     String date=captureStart.atZone(zone).toLocalDate().toString();
@@ -46,22 +54,22 @@ final class CanonicalObservation {
     String sha=(String)parsed.get("sha256");
     String evidence="successful live import; possible capture window=["+captureStart+","+fileWrittenAt+
         "]; end is file modification, not exact capture; no per-field timestamp asserted; sha256="+sha;
-    Builder b=new Builder(profile,subject,group,date,sha,evidence,exportAt,captureStart,fileWrittenAt,zone);
+    Builder b=new Builder(profile,subject,group,date,sha,evidence,exportAt,sentAt,captureStart,fileWrittenAt,zone);
     b.map(group,parsed);
     return new Result(b.messages(),b.withheld);
   }
 
   private static final class Builder {
   private final CanonicalProfile profile;
-  private final String subject,dataset,observationDate,sha,evidence,exported;
+  private final String subject,dataset,observationDate,sha,evidence,exported,sent;
   private final Instant captureStart,fileWrittenAt;
   private final ZoneId zone;
   private final Map<String,List<Map<String,Object>>> groups=new LinkedHashMap<>();
   private int withheld;
   private Builder(CanonicalProfile profile,String subject,String dataset,
-      String observationDate,String sha,String evidence,Instant exportAt,Instant captureStart,Instant fileWrittenAt,ZoneId zone) {
+      String observationDate,String sha,String evidence,Instant exportAt,Instant sentAt,Instant captureStart,Instant fileWrittenAt,ZoneId zone) {
     this.profile=profile; this.subject=subject; this.dataset=dataset; this.observationDate=observationDate;
-    this.sha=sha; this.evidence=evidence; this.exported=exportAt.toString(); this.captureStart=captureStart; this.fileWrittenAt=fileWrittenAt; this.zone=zone;
+    this.sha=sha; this.evidence=evidence; this.exported=exportAt.toString(); this.sent=sentAt.toString(); this.captureStart=captureStart; this.fileWrittenAt=fileWrittenAt; this.zone=zone;
   }
 
   @SuppressWarnings("unchecked")
@@ -201,7 +209,7 @@ final class CanonicalObservation {
   }
   private CanonicalObservation encode(List<Map<String,Object>> facts) throws Exception {
     Map<String,Object> body=object("wireRevision",1,"kind","progress","subjectId",subject,"dataset",dataset,
-        "producer",profile.producer,"sentAt",exported,
+        "producer",profile.producer,"sentAt",sent,
         "payload",object("schemaRevision",profile.intervalEvidenceGroups.contains(dataset)?3:1,"kind","progress","coverage",object("state","partial",
             "scopeDescription","positive observed facts; never full coverage"),"data",facts));
     // Same exact observation message is replayed byte-for-byte; timestamp changes produce new request IDs.

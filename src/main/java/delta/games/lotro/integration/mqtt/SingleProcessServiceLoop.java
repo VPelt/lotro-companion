@@ -16,9 +16,12 @@ import java.util.logging.Logger;
 public final class SingleProcessServiceLoop {
   private static final Logger LOG=Logger.getLogger(SingleProcessServiceLoop.class.getName());
   static final int INTERVAL_MINUTES=15;
+  static final long PENDING_RETRY_SECONDS=60;
 
   @FunctionalInterface public interface Cycle {
     BackgroundExportCycle.Outcome run(BooleanSupplier active);
+    default boolean pendingRetryNeeded(){return false;}
+    default BackgroundExportCycle.Outcome retryPending(BooleanSupplier active){return BackgroundExportCycle.Outcome.NO_SESSION;}
   }
   @FunctionalInterface interface Waiter {
     void await(Object signal,long millis) throws InterruptedException;
@@ -79,6 +82,7 @@ public final class SingleProcessServiceLoop {
       throw new IllegalStateException("Service loop already entered");
     PeriodicImportSchedule schedule=new PeriodicImportSchedule();
     schedule.configure(true,INTERVAL_MINUTES,monotonic.getAsLong());
+    long nextPendingRetry=Long.MAX_VALUE;
     try {
       while(mayRun()) {
         if(schedule.beginIfDue(monotonic.getAsLong())) {
@@ -90,11 +94,24 @@ public final class SingleProcessServiceLoop {
             LOG.warning("Background import cycle failed ("+failure.getClass().getSimpleName()+")");
           } finally {
             schedule.finish(monotonic.getAsLong());
+            nextPendingRetry=monotonic.getAsLong()+TimeUnit.SECONDS.toNanos(PENDING_RETRY_SECONDS);
+          }
+        } else if(cycle.pendingRetryNeeded()&&monotonic.getAsLong()-nextPendingRetry>=0) {
+          // One service thread, no extra capture or concurrent publisher.
+          try {
+            if(mayRun())lastOutcome=cycle.retryPending(this::mayRun);
+          } catch(RuntimeException|LinkageError failure) {
+            lastOutcome=BackgroundExportCycle.Outcome.MQTT_FAILED;
+            LOG.warning("Pending upload retry failed ("+failure.getClass().getSimpleName()+")");
+          } finally {
+            nextPendingRetry=monotonic.getAsLong()+TimeUnit.SECONDS.toNanos(PENDING_RETRY_SECONDS);
           }
         } else {
           synchronized(signal) {
             if(!stopping) {
               long millis=TimeUnit.SECONDS.toMillis(schedule.secondsUntilNext(monotonic.getAsLong()));
+              if(cycle.pendingRetryNeeded())
+                millis=Math.min(millis,Math.max(1,TimeUnit.NANOSECONDS.toMillis(nextPendingRetry-monotonic.getAsLong())));
               waiter.await(signal,Math.max(1,millis));
             }
           }
