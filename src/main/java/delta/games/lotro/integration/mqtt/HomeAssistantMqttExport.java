@@ -103,10 +103,12 @@ public final class HomeAssistantMqttExport {
         FileTime modified=Files.getLastModifiedTime(file);
         if(modified.toMillis()<startedAt)continue;
         byte[] xml=readBounded(file);
-        if(!modified.equals(Files.getLastModifiedTime(file)))continue;
+        if(!modified.equals(Files.getLastModifiedTime(file)))
+          throw new java.io.IOException("Fresh export changed during capture");
         snapshots.add(new PendingCharacterExports.FileSnapshot(group,modified.toInstant(),xml));
       } catch(Exception failure) {
-        LOG.warning("Pending export skipped unavailable "+group+" source");
+        // This capture is incomplete. Do not replace an earlier pending set.
+        throw new java.io.IOException("Cannot capture fresh "+group+" export",failure);
       }
     }
     if(snapshots.isEmpty()||!guard.getAsBoolean())return false;
