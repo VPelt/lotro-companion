@@ -155,6 +155,11 @@ final class PendingCharacterExports {
       Batch result=new Batch(world,character,route,id,zone,start,captured,snapshots);
       if(!file.equals(path(world,character)))throw new IOException("Pending identity mismatch");
       return result;
+    } catch (java.time.DateTimeException | ArithmeticException corrupt) {
+      // A structurally readable file may still contain an invalid zone or
+      // epoch. Classify that as a corrupt local entry, just like bad XML
+      // length/checksum, so it cannot block other characters or replacement.
+      throw new IOException("Invalid pending temporal metadata",corrupt);
     }
   }
 

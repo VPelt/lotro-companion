@@ -1,6 +1,7 @@
 package delta.games.lotro.integration.mqtt;
 
 import java.nio.file.*;
+import java.io.DataOutputStream;
 import java.util.*;
 import java.time.*;
 import java.nio.charset.StandardCharsets;
@@ -49,6 +50,21 @@ public final class PendingCharacterExportsSelfTest {
     check(!old.id.equals(queued.id)&&old.topic.equals(queued.topic),"new transport identity, fixed destination");
   }
 
+  private static void writeDamagedMetadata(Path path,PendingCharacterExports.Batch saved,
+      String zone,long captureSeconds) throws Exception {
+    // Structurally correct binary record with a corrupt temporal field.
+    try(DataOutputStream out=new DataOutputStream(Files.newOutputStream(path))){
+      out.writeInt(0x4c504531);
+      out.writeUTF(saved.world);out.writeUTF(saved.character);out.writeUTF(saved.route);
+      out.writeUTF(saved.id);out.writeUTF(zone);out.writeLong(saved.startedAt);
+      out.writeLong(captureSeconds);out.writeInt(saved.capturedAt.getNano());out.writeInt(saved.snapshots.size());
+      for(PendingCharacterExports.FileSnapshot f:saved.snapshots.values()){
+        byte[] xml=f.bytes();out.writeUTF(f.group);out.writeLong(f.modifiedAt.getEpochSecond());out.writeInt(f.modifiedAt.getNano());
+        out.writeInt(xml.length);out.write(xml);out.writeUTF(CompanionSnapshot.hash(xml));
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     retryCadence();delayedEvidence();
     Path dir=Files.createTempDirectory("lotro-pending-fixture-");
@@ -75,6 +91,16 @@ public final class PendingCharacterExportsSelfTest {
       Files.write(dir.resolve(key+".pending"),new byte[]{0});
       check(spool.list(settings).size()==1,"corrupt entry does not block other characters");
       check(spool.save(batch("TestA",route,4000,4),()->true)&&spool.list(settings).size()==2,"fresh capture replaces damaged same-character entry");
+      Path damaged=dir.resolve(key+".pending");
+      PendingCharacterExports.Batch a3=batch("TestA",route,5000,5);
+      check(spool.save(a3,()->true),"store zone test batch");
+      writeDamagedMetadata(damaged,a3,"Not/A-Real-Time-Zone",a3.capturedAt.getEpochSecond());
+      check(spool.list(settings).size()==1&&spool.list(settings).get(0).id.equals(b.id),"invalid stored zone must not block other characters");
+      PendingCharacterExports.Batch a4=batch("TestA",route,6000,6);
+      check(spool.save(a4,()->true),"fresh capture replaces invalid zone");
+      writeDamagedMetadata(damaged,a4,a4.zone,Long.MAX_VALUE);
+      check(spool.list(settings).size()==1&&spool.list(settings).get(0).id.equals(b.id),"invalid stored epoch must not block other characters");
+      check(spool.save(batch("TestA",route,7000,7),()->true)&&spool.list(settings).size()==2,"fresh capture replaces invalid epoch");
       System.out.println("Pending export: latest-only, independent characters, restart durable, route bound, exact ACK cleanup, corrupted entry isolation");
     }finally{
       try(java.util.stream.Stream<Path> paths=Files.walk(dir)){
