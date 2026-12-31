@@ -67,12 +67,13 @@ diff --git a/src/main/java/delta/games/lotro/extractors/evidence/NormalImportDec
 new file mode 100644
 --- /dev/null
 +++ b/src/main/java/delta/games/lotro/extractors/evidence/NormalImportDecodedObserver.java
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,194 @@
 +package delta.games.lotro.extractors.evidence;
 +
 +import java.util.ArrayList;
 +import java.util.Collections;
 +import java.util.EnumSet;
++import java.util.EnumMap;
 +import java.util.List;
 +
 +import delta.games.lotro.character.status.achievables.ObjectiveConditionStatus;
@@ -92,6 +93,7 @@ new file mode 100644
 + */
 +public final class NormalImportDecodedObserver {
 +  public enum Group { BAGS, OWN_VAULT, SHARED_VAULT, QUESTS, DEEDS }
++  public enum ObservationStatus { NOT_STARTED, AVAILABLE, DESCRIPTOR_ERROR, EVENT_LIMIT, GROUP_RESTARTED, INVALID }
 +  private static final int MAX_EVENTS=8192;
 +  private static final ThreadLocal<Scope> ACTIVE=new ThreadLocal<>();
 +  private NormalImportDecodedObserver() {}
@@ -107,7 +109,7 @@ new file mode 100644
 +    private final Thread worker=Thread.currentThread();
 +    private final List<Event> events=new ArrayList<>();
 +    private final EnumSet<Group> started=EnumSet.noneOf(Group.class);
-+    private final EnumSet<Group> unusable=EnumSet.noneOf(Group.class);
++    private final EnumMap<Group,ObservationStatus> unusable=new EnumMap<>(Group.class);
 +    private Group group;
 +    private volatile boolean invalid;
 +    private boolean closed;
@@ -118,19 +120,19 @@ new file mode 100644
 +     * none/ambiguous. Never guess which bank the same vault extractor serves. */
 +    public void activeGroup(Group next) {
 +      if(worker!=Thread.currentThread()||closed) { invalid=true; return; }
-+      if(next!=null&&next!=group&&!started.add(next)) discardGroup(next);
++      if(next!=null&&next!=group&&!started.add(next)) discardGroup(next,ObservationStatus.GROUP_RESTARTED);
 +      group=next;
 +    }
 +    private void add(Event event) {
-+      if(invalid||unusable.contains(event.group)) return;
++      if(invalid||unusable.containsKey(event.group)) return;
 +      // Keep the existing total event budget. An overflowing group is
 +      // withheld in its entirety; independent completed groups survive.
-+      if(events.size()>=MAX_EVENTS) { discardGroup(event.group); return; }
++      if(events.size()>=MAX_EVENTS) { discardGroup(event.group,ObservationStatus.EVENT_LIMIT); return; }
 +      events.add(event);
 +    }
 +
-+    private void discardGroup(Group failed) {
-+      unusable.add(failed);
++    private void discardGroup(Group failed,ObservationStatus reason) {
++      unusable.putIfAbsent(failed,reason);
 +      events.removeIf(event -> event.group==failed);
 +    }
 +
@@ -139,14 +141,21 @@ new file mode 100644
 +     * would otherwise be incomplete. Unknown group/thread remains global. */
 +    private void invalidateActiveGroup() {
 +      if(worker!=Thread.currentThread()||closed||group==null) { invalidate(); return; }
-+      discardGroup(group);
++      discardGroup(group,ObservationStatus.DESCRIPTOR_ERROR);
++    }
++    /** Diagnostic only: a group with no retained rows is not necessarily empty. */
++    public ObservationStatus observationStatus(Group candidate) {
++      if(worker!=Thread.currentThread()||closed||invalid||candidate==null) return ObservationStatus.INVALID;
++      ObservationStatus failure=unusable.get(candidate);
++      if(failure!=null) return failure;
++      return started.contains(candidate)?ObservationStatus.AVAILABLE:ObservationStatus.NOT_STARTED;
 +    }
 +    /** Decoded observations only; caller must also require terminal group DONE,
 +     * successful import, exact native identity and bounds. Not proof of coverage. */
 +    public List<Event> observations() {
 +      if(worker!=Thread.currentThread()||closed||invalid) return Collections.emptyList();
 +      List<Event> result=new ArrayList<>();
-+      for(Event e:events) if(!unusable.contains(e.group)) result.add(e);
++      for(Event e:events) if(!unusable.containsKey(e.group)) result.add(e);
 +      return Collections.unmodifiableList(result);
 +    }
 +    public void invalidate() { invalid=true; if(worker==Thread.currentThread()) events.clear(); }
@@ -195,7 +204,7 @@ new file mode 100644
 +
 +  private static Scope active(Group group) {
 +    Scope s=ACTIVE.get();
-+    return s!=null&&!s.invalid&&s.group==group&&!s.unusable.contains(group)?s:null;
++    return s!=null&&!s.invalid&&s.group==group&&!s.unusable.containsKey(group)?s:null;
 +  }
 +
 +  private static String instance(ItemInstance<? extends Item> item) {
@@ -217,7 +226,7 @@ new file mode 100644
 +  public static void vault(VaultItemDescriptor input,CountedItem<ItemInstance<? extends Item>> output,
 +      Integer rawChestId) {
 +    Scope s=ACTIVE.get();
-+    if(s==null||s.invalid||s.unusable.contains(s.group)||(s.group!=Group.OWN_VAULT&&s.group!=Group.SHARED_VAULT))return;
++    if(s==null||s.invalid||s.unusable.containsKey(s.group)||(s.group!=Group.OWN_VAULT&&s.group!=Group.SHARED_VAULT))return;
 +    try {
 +      PropertiesSet props=input.getProps();
 +      Object raw=props.getProperty("Bank_Repository_Quantity");
@@ -233,7 +242,7 @@ new file mode 100644
 +   * Never suppress an unresolved duplicate by dropping it before filtering. */
 +  public static void vaultSkipped(VaultItemDescriptor input) {
 +    Scope s=ACTIVE.get();
-+    if(s==null||s.invalid||s.unusable.contains(s.group)||(s.group!=Group.OWN_VAULT&&s.group!=Group.SHARED_VAULT))return;
++    if(s==null||s.invalid||s.unusable.containsKey(s.group)||(s.group!=Group.OWN_VAULT&&s.group!=Group.SHARED_VAULT))return;
 +    try {
 +      String iid=new InternalGameId(input.getItemIID()).asPersistedString();
 +      s.add(new StorageEvent(s.group,0,null,null,input.getBankType(),
@@ -245,7 +254,7 @@ new file mode 100644
 +
 +  public static void objective(ObjectiveConditionStatus model,ClassInstance event,Integer state,Integer count) {
 +    Scope s=ACTIVE.get();
-+    if(s==null||s.invalid||s.unusable.contains(s.group)||(s.group!=Group.QUESTS&&s.group!=Group.DEEDS))return;
++    if(s==null||s.invalid||s.unusable.containsKey(s.group)||(s.group!=Group.QUESTS&&s.group!=Group.DEEDS))return;
 +    try {
 +      s.add(new ObjectiveEvent(s.group,model.getParentStatus().getParentStatus().getAchievable().getIdentifier(),
 +          model.getParentStatus().getObjective().getIndex(),model.getCondition().getIndex(),
