@@ -184,7 +184,14 @@ final class PendingCharacterExports {
   synchronized boolean confirmed(Batch batch) throws Exception{
     Path current=path(batch.world,batch.character);
     if(!Files.exists(current,LinkOption.NOFOLLOW_LINKS))return false;
-    if(!batch.id.equals(read(current).id))return false;
-    return Files.deleteIfExists(current);
+    try {
+      if(!batch.id.equals(read(current).id))return false;
+      return Files.deleteIfExists(current);
+    } catch(IOException | IllegalArgumentException unavailable) {
+      // A file can become unreadable between listing and broker confirmation.
+      // Keep that entry; the other characters must still be able to finish.
+      LOG.warning("Confirmed export could not be cleared; other characters remain independent");
+      return false;
+    }
   }
 }

@@ -101,6 +101,15 @@ public final class PendingCharacterExportsSelfTest {
       writeDamagedMetadata(damaged,a4,a4.zone,Long.MAX_VALUE);
       check(spool.list(settings).size()==1&&spool.list(settings).get(0).id.equals(b.id),"invalid stored epoch must not block other characters");
       check(spool.save(batch("TestA",route,7000,7),()->true)&&spool.list(settings).size()==2,"fresh capture replaces invalid epoch");
+      // Simulate corruption AFTER the service has listed the pending sets,
+      // but before cleanup of its already-confirmed upload.
+      List<PendingCharacterExports.Batch> inFlight=spool.list(settings);
+      PendingCharacterExports.Batch currentA=inFlight.stream().filter(x->x.character.equals("TestA")).findFirst().get();
+      PendingCharacterExports.Batch currentB=inFlight.stream().filter(x->x.character.equals("TestB")).findFirst().get();
+      Files.write(damaged,new byte[]{0});
+      check(!spool.confirmed(currentA)&&Files.exists(damaged),"failed ACK cleanup preserves the damaged entry");
+      check(spool.confirmed(currentB),"other confirmed character can still be cleared");
+      check(spool.save(batch("TestA",route,8000,8),()->true)&&spool.list(settings).size()==1,"fresh capture repairs failed cleanup entry");
       System.out.println("Pending export: latest-only, independent characters, restart durable, route bound, exact ACK cleanup, corrupted entry isolation");
     }finally{
       try(java.util.stream.Stream<Path> paths=Files.walk(dir)){
