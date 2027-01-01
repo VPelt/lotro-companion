@@ -1,4 +1,5 @@
-# The VS Code task builds as the normal user, then elevates only the existing installer.
+# Build as the normal user, then elevate only the requested install or update.
+param([switch]$Update)
 $ErrorActionPreference = 'Stop'
 $build = Join-Path (Split-Path -Parent $PSScriptRoot) 'target\local-dev'
 $pointer = Join-Path $build 'service-latest.txt'
@@ -12,8 +13,9 @@ if ((Split-Path -Parent $package) -ine $buildPath -or
     -not (Test-Path -LiteralPath (Join-Path $package 'service-account.txt') -PathType Leaf)) {
     throw 'The last build package is invalid. Run Companion: Build Windows service again.'
 }
-$installer = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'InstallWindowsService.ps1')).ProviderPath
-Write-Output "Installing Windows service package: $package"
+$installerName = if ($Update) { 'UpdateWindowsService.ps1' } else { 'InstallWindowsService.ps1' }
+$installer = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot $installerName)).ProviderPath
+Write-Output "Selected Windows service package: $package"
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     & $installer -PackageDirectory $package
@@ -29,6 +31,6 @@ $arguments = '-NoProfile -File "' + $installer + '" -PackageDirectory "' + $pack
 $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments `
     -Verb RunAs -Wait -PassThru
 if ($process.ExitCode -ne 0) {
-    throw "Windows service installation failed (exit code $($process.ExitCode)). Review the installer output."
+    throw "Windows service install/update failed (exit code $($process.ExitCode)). Review the installer output."
 }
-Write-Output 'Installation completed. Open Companion normally and use Start service.'
+Write-Output 'Service install/update completed. Open Companion normally and use Start service.'
