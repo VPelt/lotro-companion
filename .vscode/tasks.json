@@ -215,6 +215,40 @@
       ],
       "problemMatcher": [],
       "detail": "Build as the normal user, then launch the one-time Windows service installer if the build succeeds."
+    },
+    {
+      "label": "Companion: Update Windows service",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-File",
+        "tools/InstallLatestWindowsService.ps1",
+        "-Update"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      },
+      "problemMatcher": [],
+      "detail": "Update the existing stopped service to the last successful build; preserves Windows account and service options. Start separately in Companion."
+    },
+    {
+      "label": "Companion: Build and update Windows service",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "Companion: Build Windows service",
+        "Companion: Update Windows service"
+      ],
+      "problemMatcher": [],
+      "detail": "Build as the normal user, then update the existing stopped service only if the build succeeds."
     }
   ],
   "inputs": [
