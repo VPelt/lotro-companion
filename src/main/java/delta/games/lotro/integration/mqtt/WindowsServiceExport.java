@@ -10,8 +10,9 @@ import com.sun.jna.WString;
 import com.sun.jna.win32.StdCallLibrary;
 
 /** Dedicated direct-JVM SCM service entry point, not the interactive Main.
- * SCM must start this executable in the same ordinary user's profile with
- * RequiredPrivileges restricted to SeChangeNotifyPrivilege.
+ * SCM runs this executable against the explicitly selected Companion data home;
+ * both ordinary and dedicated virtual-account installations restrict privileges
+ * to SeChangeNotifyPrivilege.
  */
 public final class WindowsServiceExport {
   private WindowsServiceExport() {}
@@ -42,7 +43,8 @@ public final class WindowsServiceExport {
         throw new IOException("Java runtime directory mismatch");
       // SCM starts services with a different OS current directory. Align BOTH
       // the JVM startup user.dir and the current process directory with the
-      // ordinary Companion runtime, without overriding user.home.
+      // ordinary Companion runtime. The launcher binds user.home to the build owner's
+      // Companion data location; this does not change the process's Windows identity.
       DirectoryAccess nativeDirectory=Native.load("kernel32",DirectoryAccess.class);
       if(!nativeDirectory.SetCurrentDirectoryW(new WString(runtime.toString())))
         throw new IOException("Cannot set Companion service runtime directory");

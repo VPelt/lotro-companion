@@ -2,7 +2,8 @@
 # Build the versioned package as the normal Companion user first.
 param(
     [Parameter(Mandatory = $true)]
-    [string]$PackageDirectory
+    [string]$PackageDirectory,
+    [switch]$Passwordless
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,10 +28,16 @@ if ([IO.Path]::GetFileName($java) -ine 'java.exe' -or
     throw 'Invalid service build package.'
 }
 $accountSid = [Security.Principal.NTAccount]::new($account).Translate([Security.Principal.SecurityIdentifier])
-$credential = Get-Credential -UserName $account -Message 'Use the same normal Windows account that runs LOTRO Companion.'
-if ($null -eq $credential) { throw 'Installation cancelled.' }
-$providedSid = [Security.Principal.NTAccount]::new($credential.UserName).Translate([Security.Principal.SecurityIdentifier])
-if ($providedSid.Value -ne $accountSid.Value) { throw 'The service account must match the normal Companion build account.' }
+$credential = $null
+if ($Passwordless) {
+    . (Join-Path $PSScriptRoot 'WindowsServiceAccount.ps1')
+    $access = Get-CompanionVirtualAccess $package $accountSid
+} else {
+    $credential = Get-Credential -UserName $account -Message 'Use the same normal Windows account that runs LOTRO Companion.'
+    if ($null -eq $credential) { throw 'Installation cancelled.' }
+    $providedSid = [Security.Principal.NTAccount]::new($credential.UserName).Translate([Security.Principal.SecurityIdentifier])
+    if ($providedSid.Value -ne $accountSid.Value) { throw 'The service account must match the normal Companion build account.' }
+}
 
 # Direct JVM process; no GUI launcher, scheduler or worker process.
 $imagePath = '"' + $java + '" "@' + $argsFile + '"'
@@ -39,9 +46,15 @@ $created = $false
 try {
     # Manual until the ordinary-runtime privilege restriction and exact GUI
     # service rights have been set. The password stays with Windows SCM.
-    $null = New-Service -Name $name -BinaryPathName $imagePath -DisplayName 'LOTRO Companion Export' `
-        -Description 'Periodic LOTRO Companion character export' -StartupType Manual -Credential $credential
-    $created = $true
+    if ($Passwordless) {
+        New-CompanionVirtualService $imagePath
+        $created = $true
+        Grant-CompanionVirtualAccess $access
+    } else {
+        $null = New-Service -Name $name -BinaryPathName $imagePath -DisplayName 'LOTRO Companion Export' `
+            -Description 'Periodic LOTRO Companion character export' -StartupType Manual -Credential $credential
+        $created = $true
+    }
 
     & $sc privs $name SeChangeNotifyPrivilege | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not set the service required privileges.' }

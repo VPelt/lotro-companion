@@ -23,7 +23,13 @@ $service = Get-CimInstance -ClassName Win32_Service -Filter "Name='$name'"
 if ($null -eq $service) { throw 'Service is not installed. Use Build and install Windows service.' }
 if ($service.State -ne 'Stopped') { throw 'Stop the Companion service first; this task leaves it stopped.' }
 if ($service.StartName -in @('LocalSystem','NT AUTHORITY\SYSTEM','NT AUTHORITY\LOCAL SERVICE','NT AUTHORITY\NETWORK SERVICE')) { throw 'Unexpected privileged service account.' }
-if ((Get-AccountSid $service.StartName) -ne (Get-AccountSid $account)) { throw 'The installed service and build must use the same normal Companion account.' }
+$virtual = $service.StartName -ieq ('NT SERVICE\' + $name)
+if ($virtual) {
+    . (Join-Path $PSScriptRoot 'WindowsServiceAccount.ps1')
+    $access = Get-CompanionVirtualAccess $package ([Security.Principal.NTAccount]::new($account).Translate([Security.Principal.SecurityIdentifier]))
+} elseif ((Get-AccountSid $service.StartName) -ne (Get-AccountSid $account)) {
+    throw 'The installed service and build must use the same normal Companion account.'
+}
 # Only our existing direct JVM format in the same versioned build directory.
 if ($service.PathName -notmatch '^"([^"\r\n]+\\java\.exe)" "@([^"\r\n]+\\service\.args)"$') { throw 'Registered service is not the expected Companion JVM. Review it manually.' }
 $oldArgs = $Matches[2]
@@ -65,6 +71,7 @@ public static class CompanionServicePathUpdate {
 # Freshly confirm registration and stopped state immediately before the only write.
 $before = Get-CimInstance -ClassName Win32_Service -Filter "Name='$name'"
 if ($null -eq $before -or $before.State -ne 'Stopped' -or $before.PathName -cne $service.PathName -or $before.StartName -cne $service.StartName -or $before.StartMode -cne $service.StartMode) { throw 'Service changed during review. No update made.' }
+if ($virtual) { Grant-CompanionVirtualAccess $access }
 [CompanionServicePathUpdate]::SetPath($imagePath)
 $after = Get-CimInstance -ClassName Win32_Service -Filter "Name='$name'"
 if ($null -eq $after -or $after.State -ne 'Stopped' -or $after.PathName -cne $imagePath -or $after.StartName -cne $before.StartName -or $after.StartMode -cne $before.StartMode) { throw 'Service update outcome not confirmed. Inspect Windows Services before starting.' }

@@ -277,7 +277,7 @@ public class RunFromSource {
     String account=domain+"\\"+username;
     List<String> options=new ArrayList<>(Arrays.asList("-Xms256m","-Xmx1024m","-Djava.awt.headless=true",
         "-Duser.language=en",quote("-Duser.dir="+install),quote("-Dlotro.service.runtime="+install),
-        quote("-Dlotro.service.expectedHome="+home),quote("-Dlotro.service.envFile="+repo.resolve(".env.local")),
+        quote("-Duser.home="+home),quote("-Dlotro.service.expectedHome="+home),quote("-Dlotro.service.envFile="+repo.resolve(".env.local")),
         "--add-exports=java.desktop/sun.swing.table=ALL-UNNAMED"));
     if(Files.isRegularFile(install.resolve("logback.xml")))
       options.add(quote("-Dlogback.configurationFile="+install.resolve("logback.xml")));
@@ -287,6 +287,8 @@ public class RunFromSource {
     Files.write(servicePackage.resolve("service.args"),options,StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
     Files.writeString(servicePackage.resolve("service-java.txt"),java.toRealPath().toString(),StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
     Files.writeString(servicePackage.resolve("service-account.txt"),account,StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
+    Files.writeString(servicePackage.resolve("service-home.txt"),home.toString(),StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
+    Files.writeString(servicePackage.resolve("service-runtime.txt"),install.toString(),StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
     // Only completed packages are selected by the VS Code install task.
     Files.writeString(servicePackage.resolveSibling("service-latest.txt"),
         servicePackage.toRealPath().toString()+System.lineSeparator(),StandardCharsets.UTF_8);

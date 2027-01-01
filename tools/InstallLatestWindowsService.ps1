@@ -1,5 +1,6 @@
 # Build as the normal user, then elevate only the requested install or update.
-param([switch]$Update)
+param([switch]$Update, [switch]$Passwordless)
+if ($Update -and $Passwordless) { throw 'Passwordless is an installation option; use the ordinary update task for an installed service.' }
 $ErrorActionPreference = 'Stop'
 $build = Join-Path (Split-Path -Parent $PSScriptRoot) 'target\local-dev'
 $pointer = Join-Path $build 'service-latest.txt'
@@ -18,7 +19,7 @@ $installer = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot $installerName)
 Write-Output "Selected Windows service package: $package"
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    & $installer -PackageDirectory $package
+    if ($Passwordless) { & $installer -PackageDirectory $package -Passwordless } else { & $installer -PackageDirectory $package }
     return
 }
 
@@ -28,6 +29,7 @@ if ($installer.Contains('"') -or $package.Contains('"')) {
     throw 'Invalid installer or package path.'
 }
 $arguments = '-NoProfile -File "' + $installer + '" -PackageDirectory "' + $package + '"'
+if ($Passwordless) { $arguments += ' -Passwordless' }
 $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments `
     -Verb RunAs -Wait -PassThru
 if ($process.ExitCode -ne 0) {

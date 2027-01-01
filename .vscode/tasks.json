@@ -207,6 +207,40 @@
       "detail": "Install the last successful Windows service package. Windows requests administrator approval only for installation. Close the Companion GUI first; existing service registrations are not overwritten."
     },
     {
+      "label": "Companion: Install Windows service (passwordless)",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-File",
+        "tools/InstallLatestWindowsService.ps1",
+        "-Passwordless"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      },
+      "problemMatcher": [],
+      "detail": "Register the dedicated passwordless Windows virtual account; grants access only to Companion files. Administrator confirmation is still required."
+    },
+    {
+      "label": "Companion: Build and install Windows service (passwordless)",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "Companion: Build Windows service",
+        "Companion: Install Windows service (passwordless)"
+      ],
+      "problemMatcher": [],
+      "detail": "Build, then install under the dedicated passwordless service account."
+    },
+    {
       "label": "Companion: Build and install Windows service",
       "dependsOrder": "sequence",
       "dependsOn": [

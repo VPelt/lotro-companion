@@ -87,7 +87,10 @@ final class NativeServiceExportCycle implements SingleProcessServiceLoop.Cycle {
     if(process==null) return Optional.empty();
     WinInterface memory=new WinInterface();
     try {
-      if(!memory.start(process)) return Optional.empty();
+      if(!memory.start(process)) {
+        LOG.warning("LOTRO client found, but normal Windows process access is unavailable for the service account.");
+        return Optional.empty();
+      }
       DataFacade facade=DatInterface.getInstance().getFacade();
       ImportSession summary=new ImportSession(new ImportConfiguration());
       new MainExtractor(new MemoryExtractionSession(memory,facade),summary).doItSummary();
