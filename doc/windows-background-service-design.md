@@ -115,6 +115,10 @@ Open the checkout in VS Code normally, close the Companion GUI before installati
 
 After successful installation, open Companion normally and use **Start service**. The previously built package remains available; this is the one-time installer, not an upgrade or replacement of an existing SCM registration. An unsuccessful new build does not replace the last successful package; use the combined task to always build before installing.
 
+### Updating an already installed Windows service
+
+After pulling the latest version of Victor's master, stop the existing service in Companion and close the GUI. Run **Companion: Build and update Windows service** in VS Code. This builds a new versioned package as your normal account and then requests administrator approval only to update the existing stopped service's executable and argument-file path. If a valid package was already built, **Companion: Update Windows service** uses that package instead. The service must already belong to this checkout and the same ordinary account. It retains its Windows account, password, startup setting and ACL; no re-registration, automatic stop/start or password prompt. Open Companion normally and choose **Start service** when the task completes. The initial install tasks stay separate. See [native Windows service configuration](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-changeserviceconfigw).
+
 ### Manual alternative
 
 Use normal PowerShell in the existing Companion checkout to build the service artifact, reusing the existing cached Paho dependency:
