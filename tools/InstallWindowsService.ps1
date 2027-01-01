@@ -78,7 +78,7 @@ try {
         [Security.AccessControl.AceQualifier]::AccessAllowed,0x34,$accountSid,$false,$null)
     $position = $acl.Count
     for ($i = 0; $i -lt $acl.Count; $i++) {
-        if (($acl[$i].AceFlags -band [Security.AccessControl.AceFlags]::Inherited) -ne [Security.AccessControl.AceFlags]::None) {
+        if ($acl.get_Item($i).IsInherited) {
             $position = $i; break
         }
     }
