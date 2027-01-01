@@ -218,6 +218,12 @@ public final class HomeAssistantMqttExport {
           LOG.warning("MQTT export skipped invalid "+group+" snapshot ("+e.getClass().getSimpleName()+")");
         }
       }
+      // A truly invalid captured group must not disappear merely because the
+      // remaining groups were accepted. Preserve this exact pending set until
+      // a subsequent authentic capture replaces it. Normal withheld/unknown
+      // rows are not conversion failures. Do not retry permanent conversion
+      // errors on the short broker-recovery cadence.
+      boolean incompletePending=queued!=null&&groupStatus.containsValue("invalid or over limit");
       if(payloads.isEmpty()&&observations.isEmpty()) {
         report(groupStatus.containsValue("invalid or over limit")?"No usable snapshots":"No changes",
             "No usable freshly written snapshots; previous MQTT state kept."+formatGroupStatus(groupStatus));
@@ -251,19 +257,21 @@ public final class HomeAssistantMqttExport {
           LOG.warning("Canonical MQTT export incomplete; normal import unaffected");
           return new Attempt(Outcome.FAILED,MqttTransport.retryablePublicationFailure(e));
         }
-        boolean all=canonicalConfirmed[0]==observations.size();
+        boolean all=canonicalConfirmed[0]==observations.size()&&!incompletePending;
         report(all?"Canonical confirmed":"Canonical incomplete","Confirmed "+canonicalConfirmed[0]+"/"+observations.size()+
-            " observation(s) by the canonical writer. Partial/withheld groups are not complete."+formatGroupStatus(groupStatus));
+            " observation(s) by the canonical writer. Partial/withheld groups are not complete."+
+            (incompletePending?" Pending set retained because a captured group could not be converted.":"")+formatGroupStatus(groupStatus));
         return failed(all?Outcome.PUBLISHED:Outcome.FAILED);
       }
       report("Publishing…","Publishing "+payloads.size()+" snapshot(s).");
       MqttTransport.send(config,password,payloads,stillCurrent,count->published[0]=count,background);
       int skipped=total-published[0];
       groupStatus.replaceAll((group,status)->"ready".equals(status)?"published":status);
-      report(published[0]+"/"+total+" published","Published "+published[0]+"/"+total+
-          " snapshot(s)"+(skipped>0?"; "+skipped+" unchanged/skipped.":".")+formatGroupStatus(groupStatus));
+      report(incompletePending?"Pending export incomplete":published[0]+"/"+total+" published","Published "+published[0]+"/"+total+
+          " snapshot(s)"+(skipped>0?"; "+skipped+" unchanged/skipped.":".")+
+          (incompletePending?" Pending set retained because a captured group could not be converted.":"")+formatGroupStatus(groupStatus));
       LOG.info("MQTT export: "+published[0]+" snapshot(s) published");
-      return new Attempt(Outcome.PUBLISHED);
+      return new Attempt(incompletePending?Outcome.FAILED:Outcome.PUBLISHED);
     } catch(Exception e) {
       // Do not log broker credentials, exception text or character data.
       int remaining=published[0];
