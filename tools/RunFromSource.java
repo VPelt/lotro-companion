@@ -108,7 +108,7 @@ public class RunFromSource {
     runtime.add(classes);
     if(buildService) {
       Path packagedResources=servicePackage.resolve("resources");
-      Files.createDirectory(packagedResources);
+      // copyTree creates the destination root and its descendants itself.
       copyTree(resources,packagedResources);
       runtime.add(packagedResources);
     } else runtime.add(resources);
