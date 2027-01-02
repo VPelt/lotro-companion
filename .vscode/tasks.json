@@ -283,6 +283,41 @@
       ],
       "problemMatcher": [],
       "detail": "Build as the normal user, then update the existing stopped service only if the build succeeds."
+    },
+    {
+      "label": "Companion: Apply latest Windows service build",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-File",
+        "tools/InstallLatestWindowsService.ps1",
+        "-Rebuild"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      },
+      "problemMatcher": [],
+      "detail": "Apply the last successful build; used by Rebuild Windows service.",
+      "hide": true
+    },
+    {
+      "label": "Companion: Rebuild Windows service",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "Companion: Build Windows service",
+        "Companion: Apply latest Windows service build"
+      ],
+      "problemMatcher": [],
+      "detail": "One task: build locally, elevate once, install passwordless or update the registered service, and start when periodic export is enabled."
     }
   ],
   "inputs": [

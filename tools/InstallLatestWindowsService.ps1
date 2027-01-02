@@ -1,5 +1,6 @@
 # Build as the normal user, then elevate only the requested install or update.
-param([switch]$Update, [switch]$Passwordless)
+param([switch]$Update, [switch]$Passwordless, [switch]$Rebuild)
+if ($Rebuild -and ($Update -or $Passwordless)) { throw 'Rebuild automatically chooses installation or update.' }
 if ($Update -and $Passwordless) { throw 'Passwordless is an installation option; use the ordinary update task for an installed service.' }
 $ErrorActionPreference = 'Stop'
 $build = Join-Path (Split-Path -Parent $PSScriptRoot) 'target\local-dev'
@@ -14,7 +15,7 @@ if ((Split-Path -Parent $package) -ine $buildPath -or
     -not (Test-Path -LiteralPath (Join-Path $package 'service-account.txt') -PathType Leaf)) {
     throw 'The last build package is invalid. Run Companion: Build Windows service again.'
 }
-$installerName = if ($Update) { 'UpdateWindowsService.ps1' } else { 'InstallWindowsService.ps1' }
+$installerName = if ($Rebuild) { 'RebuildWindowsService.ps1' } elseif ($Update) { 'UpdateWindowsService.ps1' } else { 'InstallWindowsService.ps1' }
 $installer = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot $installerName)).ProviderPath
 Write-Output "Selected Windows service package: $package"
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -35,4 +36,4 @@ $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Argumen
 if ($process.ExitCode -ne 0) {
     throw "Windows service install/update failed (exit code $($process.ExitCode)). Review the installer output."
 }
-Write-Output 'Service install/update completed. Open Companion normally and use Start service.'
+if ($Rebuild) { Write-Output 'Service rebuild completed; see service status above.' } else { Write-Output 'Service install/update completed. Open Companion normally and use Start service.' }
