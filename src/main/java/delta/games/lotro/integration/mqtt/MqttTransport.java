@@ -184,6 +184,15 @@ final class MqttTransport {
         code==MqttException.REASON_CODE_SERVER_CONNECT_ERROR;
   }
 
+  /** A missing application acknowledgement is not proof that the broker is offline. */
+  static boolean applicationConfirmationFailure(Throwable failure) {
+    for(Throwable e=failure;e!=null;e=e.getCause()) {
+      if(e instanceof UnconfirmedWriteException)return true;
+      if(e.getCause()==e)break;
+    }
+    return false;
+  }
+
   /** Only transient transport/confirmation failure triggers additional short queue retries. */
   static boolean retryablePublicationFailure(Throwable failure) {
     boolean transientFailure=false;

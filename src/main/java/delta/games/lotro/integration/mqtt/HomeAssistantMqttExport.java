@@ -34,11 +34,21 @@ public final class HomeAssistantMqttExport {
   public static final class Attempt {
     public final Outcome outcome;
     final boolean retryable;
-    private Attempt(Outcome outcome) { this(outcome,false); }
-    private Attempt(Outcome outcome,boolean retryable) { this.outcome=outcome; this.retryable=retryable; }
+    final boolean deferRemaining;
+    private Attempt(Outcome outcome) { this(outcome,false,false); }
+    private Attempt(Outcome outcome,boolean retryable,boolean deferRemaining) {
+      this.outcome=outcome; this.retryable=retryable; this.deferRemaining=deferRemaining;
+    }
   }
 
   private static Attempt failed(Outcome outcome) { return new Attempt(outcome); }
+  private static Attempt failedPublication(Exception failure) {
+    boolean retryable=MqttTransport.retryablePublicationFailure(failure);
+    // Application confirmation is per observation. Do not let one unconfirmed
+    // character prevent a separate saved character from getting its own ACK.
+    return new Attempt(Outcome.FAILED,retryable,
+        retryable&&!MqttTransport.applicationConfirmationFailure(failure));
+  }
 
   private HomeAssistantMqttExport() {}
 
@@ -255,7 +265,7 @@ public final class HomeAssistantMqttExport {
           report("Canonical forwarding incomplete","Confirmed "+canonicalConfirmed[0]+"/"+observations.size()+
               " observation(s). "+MqttTransport.describe(e)+formatGroupStatus(groupStatus));
           LOG.warning("Canonical MQTT export incomplete; normal import unaffected");
-          return new Attempt(Outcome.FAILED,MqttTransport.retryablePublicationFailure(e));
+          return failedPublication(e);
         }
         boolean all=canonicalConfirmed[0]==observations.size()&&!incompletePending;
         report(all?"Canonical confirmed":"Canonical incomplete","Confirmed "+canonicalConfirmed[0]+"/"+observations.size()+
@@ -284,7 +294,7 @@ public final class HomeAssistantMqttExport {
       report("Export failed","Export failed"+(published[0]>0?" after "+published[0]+" snapshot(s)":"")+". "+
           MqttTransport.describe(e)+formatGroupStatus(groupStatus));
       LOG.warning("MQTT export failed ("+e.getClass().getSimpleName()+"); normal import is unaffected");
-      return new Attempt(Outcome.FAILED,MqttTransport.retryablePublicationFailure(e));
+      return failedPublication(e);
     } finally { Arrays.fill(password,'\0'); }
   }
 

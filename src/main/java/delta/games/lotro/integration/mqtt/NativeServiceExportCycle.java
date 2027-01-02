@@ -199,9 +199,12 @@ final class NativeServiceExportCycle implements SingleProcessServiceLoop.Cycle {
           if(pending.confirmed(batch))published=true;
         } else {
           failed=true;
-          // Offline broker: don't open another connection for every remaining
-          // character. Exact sets remain queued for the next short retry.
-          if(attempt.retryable){retryPending=true;break;}
+          // Keep the short retry for unconfirmed sets. A transport outage
+          // stops this pass, but application ACK failure affects only this set.
+          if(attempt.retryable){
+            retryPending=true;
+            if(attempt.deferRemaining)break;
+          }
         }
       }
     } catch(Exception failure) {
